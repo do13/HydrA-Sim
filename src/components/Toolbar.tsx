@@ -81,6 +81,13 @@ export function Toolbar({ globalParams, onUpdateGlobal }: ToolbarProps) {
           min={1} max={300} step={1}
           unit="s"
         />
+        <NumField
+          label="Thermostat-Trägheit"
+          value={globalParams.valveActuatorTime}
+          onChange={v => onUpdateGlobal({ valveActuatorTime: v })}
+          min={0} max={3600} step={30}
+          unit="s"
+        />
       </div>
     </aside>
   );

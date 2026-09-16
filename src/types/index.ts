@@ -47,6 +47,7 @@ export interface GlobalParams {
   outsideTemp: number; // °C
   simDuration: number; // seconds
   timeStep: number; // seconds
+  valveActuatorTime: number; // seconds for full valve travel (0 = instant)
 }
 
 let _idCounter = Date.now();

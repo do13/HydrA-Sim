@@ -1,29 +1,36 @@
 import type { HydraNode, PipeEdgeData, PipeData, RadiatorData, PumpData } from '../types';
+import { computeRadiatorHeat } from './thermodynamics';
 
 // ── Physical constants ────────────────────────────────────────────────────────
 
 const WATER_DENSITY = 975; // kg/m³ at ~65 °C
-const LAMBDA = 0.03; // simplified fixed Darcy friction factor (turbulent, smooth pipes)
+const LAMBDA = 0.03; // fixed Darcy friction factor (turbulent, smooth pipes)
+const RHO_CP = 975 * 4180; // J/(m³·K)
 
-// ── Resistance formulas ───────────────────────────────────────────────────────
+// ── Resistance / capacity formulas ────────────────────────────────────────────
 
-/** Pipe hydraulic resistance [Pa/(m³/s)²]. Length is doubled for supply+return. */
 function pipeR(data: PipeData): number {
-  const L = data.length * 2;
-  const d = data.innerDiameter / 1000; // mm → m
+  const L = data.length * 2; // supply + return
+  const d = data.innerDiameter / 1000;
   const A = Math.PI * (d / 2) ** 2;
   return LAMBDA * (L / d) * WATER_DENSITY / (2 * A * A);
 }
 
-/** Valve hydraulic resistance [Pa/(m³/s)²] for a given kVs and opening position 0–1. */
-function valveR(kVs: number, position: number): number {
-  const kVeff = Math.max(kVs * Math.min(1, Math.max(0, position)), 1e-9);
-  const kVm3s = kVeff / 3600; // m³/h → m³/s
-  return 1e5 / (kVm3s * kVm3s); // Δp = (Q/kV)² · 1 bar
+/** Thermal mass of water in a pipe [Wh/K]. Accounts for supply+return. */
+function pipeCapWh(data: PipeData): number {
+  const d = data.innerDiameter / 1000;
+  const A = Math.PI * (d / 2) ** 2;
+  return RHO_CP * A * (data.length * 2) / 3600;
 }
 
-/** Thermostat valve opening (0 = closed, 1 = fully open). */
-function thermostatPos(data: RadiatorData, roomTemp: number): number {
+function valveR(kVs: number, position: number): number {
+  const kVeff = Math.max(kVs * Math.min(1, Math.max(0, position)), 1e-9);
+  const kVm3s = kVeff / 3600;
+  return 1e5 / (kVm3s * kVm3s);
+}
+
+/** Proportional thermostat valve opening (0 = closed, 1 = fully open). */
+export function thermostatPos(data: RadiatorData, roomTemp: number): number {
   return Math.min(1, Math.max(0, (data.targetTemp - roomTemp) / data.proportionalBand));
 }
 
@@ -31,18 +38,18 @@ function thermostatPos(data: RadiatorData, roomTemp: number): number {
 
 interface LeafNode { kind: 'leaf'; nodeId: string; R_valve: number; }
 interface TeeTreeNode { kind: 'tee'; nodeId: string; branchA: Branch; branchB: Branch; }
-interface Branch { edgeId: string; R_pipe: number; downstream: LeafNode | TeeTreeNode; }
-
-/** Combined resistance of a branch from its inlet to ground [Pa/(m³/s)²]. */
-function branchR(b: Branch): number {
-  return b.R_pipe + nodeR(b.downstream);
+interface Branch {
+  edgeId: string;
+  R_pipe: number;
+  capWh: number; // water thermal mass [Wh/K]
+  downstream: LeafNode | TeeTreeNode;
 }
 
-/** Combined resistance of a tree node to ground [Pa/(m³/s)²]. */
+function branchR(b: Branch): number { return b.R_pipe + nodeR(b.downstream); }
+
 function nodeR(n: LeafNode | TeeTreeNode): number {
   if (n.kind === 'leaf') return n.R_valve;
   const Ra = branchR(n.branchA), Rb = branchR(n.branchB);
-  // Parallel combination for quadratic: 1/√R_p = 1/√Ra + 1/√Rb
   const c = 1 / (1 / Math.sqrt(Ra) + 1 / Math.sqrt(Rb));
   return c * c;
 }
@@ -52,82 +59,109 @@ function buildSubtree(
   nodes: HydraNode[],
   edges: PipeEdgeData[],
   temps: Map<string, number>,
-  visited = new Set<string>()
+  valvePos: Map<string, number> | undefined,
+  visited: Set<string>
 ): LeafNode | TeeTreeNode | null {
   if (visited.has(nodeId)) return null;
   visited.add(nodeId);
-
   const node = nodes.find(n => n.id === nodeId);
   if (!node) return null;
 
   if (node.type === 'radiator') {
     const d = node.data as RadiatorData;
     const roomTemp = temps.get(nodeId) ?? d.roomStartTemp;
-    return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, thermostatPos(d, roomTemp)) };
+    const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
+    return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
   }
-
   if (node.type === 'tee') {
     const eA = edges.find(e => e.source === nodeId && e.sourceHandle === 'a');
     const eB = edges.find(e => e.source === nodeId && e.sourceHandle === 'b');
     if (!eA || !eB) return null;
-
-    const dA = buildSubtree(eA.target, nodes, edges, temps, visited);
-    const dB = buildSubtree(eB.target, nodes, edges, temps, visited);
+    const dA = buildSubtree(eA.target, nodes, edges, temps, valvePos, visited);
+    const dB = buildSubtree(eB.target, nodes, edges, temps, valvePos, visited);
     if (!dA || !dB) return null;
-
+    const pd = (e: PipeEdgeData) => e.data as PipeData;
     return {
       kind: 'tee', nodeId,
-      branchA: { edgeId: eA.id, R_pipe: pipeR(eA.data as PipeData), downstream: dA },
-      branchB: { edgeId: eB.id, R_pipe: pipeR(eB.data as PipeData), downstream: dB },
+      branchA: { edgeId: eA.id, R_pipe: pipeR(pd(eA)), capWh: pipeCapWh(pd(eA)), downstream: dA },
+      branchB: { edgeId: eB.id, R_pipe: pipeR(pd(eB)), capWh: pipeCapWh(pd(eB)), downstream: dB },
     };
   }
-
   return null;
 }
 
-// ── Flow distribution ─────────────────────────────────────────────────────────
+// ── Public types ──────────────────────────────────────────────────────────────
 
 export interface RadiatorFlow {
   nodeId: string;
   flowM3h: number;
-  pressureDropPa: number;
+  availablePressurePa: number; // pressure available before the valve
+  pressureDropPa: number;      // = availablePressurePa for terminal node
+  upstreamPipeCapWh: number;   // water thermal mass upstream of this radiator
+  returnTemp?: number;
 }
 
 export interface HydraulicResult {
   radiatorFlows: RadiatorFlow[];
-  edgeFlows: Map<string, number>; // edgeId → m³/h
+  edgeFlows: Map<string, number>;         // edgeId → m³/h
+  edgePressureDrops: Map<string, number>; // edgeId → Pa (pipe friction only)
+  nodePressures: Map<string, number>;     // nodeId → Pa available
   totalFlowM3h: number;
   pumpPressurePa: number;
   error?: string;
 }
 
-function distribute(
-  branch: Branch,
-  availDp: number,
-  edgeFlows: Map<string, number>,
-  radiatorFlows: RadiatorFlow[]
-): void {
-  const R = branchR(branch);
-  const Q = Math.sqrt(Math.max(0, availDp / R)); // m³/s
-  edgeFlows.set(branch.edgeId, Q * 3600);
+// ── Internal traversal state ──────────────────────────────────────────────────
 
-  const dpDownstream = Math.max(0, availDp - branch.R_pipe * Q * Q);
-  distributeNode(branch.downstream, dpDownstream, edgeFlows, radiatorFlows);
+interface SolveState {
+  edgeFlows: Map<string, number>;
+  edgePressureDrops: Map<string, number>;
+  nodePressures: Map<string, number>;
+  radiatorFlows: RadiatorFlow[];
+  supplyTemp: number;
+  radiatorTemps: Map<string, number>;
+  allNodes: HydraNode[];
+}
+
+function distribute(branch: Branch, availDp: number, s: SolveState, accCap: number): void {
+  const R = branchR(branch);
+  const Q = Math.sqrt(Math.max(0, availDp / R));
+  s.edgeFlows.set(branch.edgeId, Q * 3600);
+  const dpPipe = branch.R_pipe * Q * Q;
+  s.edgePressureDrops.set(branch.edgeId, dpPipe);
+  const dpDown = Math.max(0, availDp - dpPipe);
+  s.nodePressures.set(branch.downstream.nodeId, dpDown);
+  distributeNode(branch.downstream, dpDown, s, accCap + branch.capWh);
 }
 
 function distributeNode(
   node: LeafNode | TeeTreeNode,
   availDp: number,
-  edgeFlows: Map<string, number>,
-  radiatorFlows: RadiatorFlow[]
+  s: SolveState,
+  accCap: number
 ): void {
   if (node.kind === 'leaf') {
     const Q = Math.sqrt(Math.max(0, availDp / node.R_valve));
-    radiatorFlows.push({ nodeId: node.nodeId, flowM3h: Q * 3600, pressureDropPa: node.R_valve * Q * Q });
+    const flowM3h = Q * 3600;
+    let returnTemp: number | undefined;
+    const radNode = s.allNodes.find(n => n.id === node.nodeId);
+    if (radNode) {
+      const d = radNode.data as RadiatorData;
+      const roomTemp = s.radiatorTemps.get(node.nodeId) ?? d.roomStartTemp;
+      returnTemp = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower).returnTemp;
+    }
+    s.radiatorFlows.push({
+      nodeId: node.nodeId,
+      flowM3h,
+      availablePressurePa: availDp,
+      pressureDropPa: availDp,
+      upstreamPipeCapWh: accCap,
+      returnTemp,
+    });
     return;
   }
-  distribute(node.branchA, availDp, edgeFlows, radiatorFlows);
-  distribute(node.branchB, availDp, edgeFlows, radiatorFlows);
+  distribute(node.branchA, availDp, s, accCap);
+  distribute(node.branchB, availDp, s, accCap);
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -135,24 +169,30 @@ function distributeNode(
 export function solveHydraulics(
   nodes: HydraNode[],
   edges: PipeEdgeData[],
-  radiatorTemps: Map<string, number>
+  radiatorTemps: Map<string, number>,
+  options?: { supplyTemp?: number; valvePositions?: Map<string, number> }
 ): HydraulicResult {
+  const supplyTemp = options?.supplyTemp ?? 70;
+
   const pump = nodes.find(n => n.type === 'pump');
-  if (!pump) return { radiatorFlows: [], edgeFlows: new Map(), totalFlowM3h: 0, pumpPressurePa: 0, error: 'Keine Pumpe im Netz' };
+  if (!pump) return empty('Keine Pumpe im Netz');
 
   const pumpOutEdge = edges.find(e => e.source === pump.id);
-  if (!pumpOutEdge) return { radiatorFlows: [], edgeFlows: new Map(), totalFlowM3h: 0, pumpPressurePa: 0, error: 'Pumpe nicht verbunden' };
+  if (!pumpOutEdge) return empty('Pumpe nicht verbunden');
 
-  const downstream = buildSubtree(pumpOutEdge.target, nodes, edges, radiatorTemps);
-  if (!downstream) return { radiatorFlows: [], edgeFlows: new Map(), totalFlowM3h: 0, pumpPressurePa: 0, error: 'Unvollständiges Rohrnetz (T-Stück ohne beide Anschlüsse?)' };
+  const downstream = buildSubtree(
+    pumpOutEdge.target, nodes, edges, radiatorTemps,
+    options?.valvePositions, new Set()
+  );
+  if (!downstream) return empty('Unvollständiges Rohrnetz (T-Stück ohne beide Anschlüsse?)');
 
-  const R_main = pipeR(pumpOutEdge.data as PipeData);
+  const mainPd = pumpOutEdge.data as PipeData;
+  const R_main = pipeR(mainPd);
+  const mainCap = pipeCapWh(mainPd);
   const R_system = R_main + nodeR(downstream);
   const pumpData = pump.data as PumpData;
 
-  let Q_total: number;
-  let pumpPressure: number;
-
+  let Q_total: number, pumpPressure: number;
   if (pumpData.mode === 'constant-pressure') {
     pumpPressure = pumpData.constantPressure;
     Q_total = Math.sqrt(Math.max(0, pumpPressure / R_system));
@@ -161,18 +201,49 @@ export function solveHydraulics(
     pumpPressure = R_system * Q_total * Q_total;
   }
 
-  const edgeFlows = new Map<string, number>();
-  const radiatorFlows: RadiatorFlow[] = [];
+  const s: SolveState = {
+    edgeFlows: new Map(),
+    edgePressureDrops: new Map(),
+    nodePressures: new Map(),
+    radiatorFlows: [],
+    supplyTemp,
+    radiatorTemps,
+    allNodes: nodes,
+  };
 
-  // Main pipe (pump → first node)
-  edgeFlows.set(pumpOutEdge.id, Q_total * 3600);
+  const dpMain = R_main * Q_total * Q_total;
+  s.edgeFlows.set(pumpOutEdge.id, Q_total * 3600);
+  s.edgePressureDrops.set(pumpOutEdge.id, dpMain);
+  s.nodePressures.set(pump.id, pumpPressure);
+  s.nodePressures.set(downstream.nodeId, Math.max(0, pumpPressure - dpMain));
 
-  // Also annotate the edge from source to pump (same flow)
+  // Source-to-pump edge: display only, not part of R_system
   const sourceEdge = edges.find(e => e.target === pump.id);
-  if (sourceEdge) edgeFlows.set(sourceEdge.id, Q_total * 3600);
+  if (sourceEdge) {
+    s.edgeFlows.set(sourceEdge.id, Q_total * 3600);
+    s.edgePressureDrops.set(sourceEdge.id, pipeR(sourceEdge.data as PipeData) * Q_total * Q_total);
+  }
 
-  const dpDownstream = Math.max(0, pumpPressure - R_main * Q_total * Q_total);
-  distributeNode(downstream, dpDownstream, edgeFlows, radiatorFlows);
+  distributeNode(downstream, Math.max(0, pumpPressure - dpMain), s, mainCap);
 
-  return { radiatorFlows, edgeFlows, totalFlowM3h: Q_total * 3600, pumpPressurePa: pumpPressure };
+  return {
+    radiatorFlows: s.radiatorFlows,
+    edgeFlows: s.edgeFlows,
+    edgePressureDrops: s.edgePressureDrops,
+    nodePressures: s.nodePressures,
+    totalFlowM3h: Q_total * 3600,
+    pumpPressurePa: pumpPressure,
+  };
+}
+
+function empty(error: string): HydraulicResult {
+  return {
+    radiatorFlows: [],
+    edgeFlows: new Map(),
+    edgePressureDrops: new Map(),
+    nodePressures: new Map(),
+    totalFlowM3h: 0,
+    pumpPressurePa: 0,
+    error,
+  };
 }

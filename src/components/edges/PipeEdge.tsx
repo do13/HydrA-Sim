@@ -16,6 +16,7 @@ export function PipeEdge({
   });
   const hydraulics = useHydraulics();
   const computedFlow = hydraulics?.edgeFlows.get(id);
+  const pressureDrop = hydraulics?.edgePressureDrops.get(id);
 
   return (
     <>
@@ -30,13 +31,20 @@ export function PipeEdge({
       {data && (
         <EdgeLabelRenderer>
           <div
-            className="absolute pointer-events-auto bg-white border border-gray-200 rounded px-1.5 py-0.5 text-xs text-gray-600 shadow-sm select-none"
+            className="absolute pointer-events-auto bg-white border border-gray-200 rounded px-1.5 py-0.5 text-xs text-gray-600 shadow-sm select-none leading-tight"
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}
           >
             <span>{data.length} m · DN{data.innerDiameter}</span>
             {computedFlow !== undefined && (
               <span className="block text-indigo-600 font-medium">
                 {computedFlow.toFixed(3)} m³/h
+              </span>
+            )}
+            {pressureDrop !== undefined && (
+              <span className="block text-orange-500">
+                Δp {pressureDrop < 1000
+                  ? `${pressureDrop.toFixed(0)} Pa`
+                  : `${(pressureDrop / 1000).toFixed(2)} kPa`}
               </span>
             )}
           </div>

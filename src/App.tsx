@@ -32,6 +32,7 @@ import {
   type GlobalParams,
   type PipeData,
   type RadiatorData,
+  type SourceData,
 } from './types';
 
 const nodeTypes = { source: SourceNode, pump: PumpNode, tee: TeeNode, radiator: RadiatorNode };
@@ -102,6 +103,7 @@ function FlowApp() {
     outsideTemp: -5,
     simDuration: 7200,
     timeStep: 60,
+    valveActuatorTime: 180,
   });
   const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
@@ -172,7 +174,9 @@ function FlowApp() {
       nodes.filter(n => n.type === 'radiator')
         .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
     );
-    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps));
+    const sourceNode = nodes.find(n => n.type === 'source');
+    const supplyTemp = (sourceNode?.data as SourceData)?.supplyTemp ?? 70;
+    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp }));
   }, [nodes, edges]);
 
   const handleRunSimulation = useCallback(() => {

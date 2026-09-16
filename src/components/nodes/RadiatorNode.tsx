@@ -28,8 +28,12 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
           kVs {data.kVs} · {data.targetTemp} °C
         </div>
         {radFlow !== undefined && (
-          <div className="text-xs text-center text-indigo-600 font-medium mt-0.5 border-t border-red-100 pt-0.5">
-            {radFlow.flowM3h.toFixed(3)} m³/h
+          <div className="text-xs text-center text-indigo-600 font-medium mt-0.5 border-t border-red-100 pt-0.5 space-y-0.5">
+            <div>{radFlow.flowM3h.toFixed(3)} m³/h</div>
+            {radFlow.returnTemp !== undefined && (
+              <div className="text-amber-600">RL {radFlow.returnTemp.toFixed(1)} °C</div>
+            )}
+            <div className="text-gray-500">Δp {(radFlow.availablePressurePa / 1000).toFixed(2)} kPa</div>
           </div>
         )}
       </div>
