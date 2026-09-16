@@ -2,6 +2,7 @@ import type { GlobalParams, HydraNodeKind } from '../types';
 
 const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: string }[] = [
   { kind: 'source', label: 'Wärmequelle', icon: '🔥', colorCls: 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100' },
+  { kind: 'buffer-source', label: 'Pufferspeicher', icon: '🛢', colorCls: 'bg-cyan-50 border-cyan-300 text-cyan-700 hover:bg-cyan-100' },
   { kind: 'pump', label: 'Pumpe', icon: '⚙️', colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
   { kind: 'tee', label: 'T-Stück', icon: 'T', colorCls: 'bg-gray-100 border-gray-300 text-gray-700 hover:bg-gray-200' },
   { kind: 'radiator', label: 'Heizkörper', icon: '▦', colorCls: 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100' },

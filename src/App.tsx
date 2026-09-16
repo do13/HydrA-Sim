@@ -16,6 +16,7 @@ import { SourceNode } from './components/nodes/SourceNode';
 import { PumpNode } from './components/nodes/PumpNode';
 import { TeeNode } from './components/nodes/TeeNode';
 import { RadiatorNode } from './components/nodes/RadiatorNode';
+import { BufferSourceNode } from './components/nodes/BufferSourceNode';
 import { PipeEdge } from './components/edges/PipeEdge';
 import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
@@ -33,9 +34,10 @@ import {
   type PipeData,
   type RadiatorData,
   type SourceData,
+  type BufferSourceData,
 } from './types';
 
-const nodeTypes = { source: SourceNode, pump: PumpNode, tee: TeeNode, radiator: RadiatorNode };
+const nodeTypes = { source: SourceNode, pump: PumpNode, tee: TeeNode, radiator: RadiatorNode, 'buffer-source': BufferSourceNode };
 const edgeTypes = { pipe: PipeEdge };
 
 const initialNodes: HydraNode[] = [
@@ -175,7 +177,10 @@ function FlowApp() {
         .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
     );
     const sourceNode = nodes.find(n => n.type === 'source');
-    const supplyTemp = (sourceNode?.data as SourceData)?.supplyTemp ?? 70;
+    const bufNode = nodes.find(n => n.type === 'buffer-source');
+    const supplyTemp = bufNode
+      ? (bufNode.data as BufferSourceData).bufferInitTemp
+      : ((sourceNode?.data as SourceData)?.supplyTemp ?? 70);
     setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp }));
   }, [nodes, edges]);
 

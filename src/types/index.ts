@@ -33,15 +33,35 @@ export type PipeData = Record<string, unknown> & {
   length: number; // m (single; doubled internally for supply+return)
 };
 
+/** Parallel buffer storage + heat generator (replaces SourceNode in Phase 5) */
+export type BufferSourceData = Record<string, unknown> & {
+  label: string;
+  // Generator
+  generatorMode: 'constant' | 'on-off';
+  generatorPower: number;    // W (constant output or max power in on-off mode)
+  generatorMinPower: number; // W (lower modulation limit, 0 = hard on-off)
+  generatorOnTemp: number;   // °C: turn ON if buffer top < this (on-off mode)
+  generatorOffTemp: number;  // °C: turn OFF if buffer top > this (on-off mode)
+  // Primary pump (drives heat generator → buffer)
+  primaryFlow: number;       // m³/h
+  // Buffer
+  bufferVolume: number;      // L
+  bufferLayers: number;      // number of discrete layers (default 10)
+  bufferInitTemp: number;    // °C (initial uniform temperature)
+  bufferHeatLoss: number;    // W/K (total loss to ambient, distributed across layers)
+  turbulenceFactor: number;  // α_turb for effective diffusivity (0.01–0.05)
+};
+
 // Typed React Flow node/edge aliases
 export type SourceNodeT = Node<SourceData, 'source'>;
 export type PumpNodeT = Node<PumpData, 'pump'>;
 export type TeeNodeT = Node<TeeData, 'tee'>;
 export type RadiatorNodeT = Node<RadiatorData, 'radiator'>;
-export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT;
+export type BufferSourceNodeT = Node<BufferSourceData, 'buffer-source'>;
+export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT | BufferSourceNodeT;
 export type PipeEdgeData = Edge<PipeData>;
 
-export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator';
+export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator' | 'buffer-source';
 
 export interface GlobalParams {
   outsideTemp: number; // °C
@@ -76,6 +96,24 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           roomStartTemp: 15,
           roomHeatCapacity: 50,
           roomHeatLoss: 100,
+        },
+      };
+    case 'buffer-source':
+      return {
+        id, type: 'buffer-source' as const, position,
+        data: {
+          label: 'Pufferspeicher',
+          generatorMode: 'on-off',
+          generatorPower: 8000,
+          generatorMinPower: 2000,
+          generatorOnTemp: 55,
+          generatorOffTemp: 65,
+          primaryFlow: 0.6,
+          bufferVolume: 300,
+          bufferLayers: 10,
+          bufferInitTemp: 40,
+          bufferHeatLoss: 5,
+          turbulenceFactor: 0.02,
         },
       };
   }

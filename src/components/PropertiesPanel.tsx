@@ -5,6 +5,7 @@ import type {
   PumpData,
   RadiatorData,
   PipeData,
+  BufferSourceData,
 } from '../types';
 
 interface Props {
@@ -136,6 +137,62 @@ function RadiatorPanel({ data, onUpdate }: { data: RadiatorData; onUpdate: (p: R
   );
 }
 
+function BufferSourcePanel({ data, onUpdate }: { data: BufferSourceData; onUpdate: (p: Record<string, unknown>) => void }) {
+  return (
+    <>
+      <Section title="Pufferspeicher">
+        <Field label="Bezeichnung">
+          <input type="text" value={data.label}
+            onChange={e => onUpdate({ label: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-cyan-400" />
+        </Field>
+        <Field label="Speichervolumen">
+          <NumInput value={data.bufferVolume} onChange={v => onUpdate({ bufferVolume: v })} min={50} max={5000} step={50} unit="L" />
+        </Field>
+        <Field label="Schichten">
+          <NumInput value={data.bufferLayers} onChange={v => onUpdate({ bufferLayers: Math.round(v) })} min={3} max={30} step={1} />
+        </Field>
+        <Field label="Starttemperatur">
+          <NumInput value={data.bufferInitTemp} onChange={v => onUpdate({ bufferInitTemp: v })} min={10} max={90} unit="°C" />
+        </Field>
+        <Field label="Wärmeverlust">
+          <NumInput value={data.bufferHeatLoss} onChange={v => onUpdate({ bufferHeatLoss: v })} min={0} max={50} step={0.5} unit="W/K" />
+        </Field>
+        <Field label="Turbulenzfaktor α">
+          <NumInput value={data.turbulenceFactor} onChange={v => onUpdate({ turbulenceFactor: v })} min={0.005} max={0.1} step={0.005} />
+        </Field>
+      </Section>
+      <Section title="Wärmeerzeuger">
+        <Field label="Betriebsart">
+          <select value={data.generatorMode} onChange={e => onUpdate({ generatorMode: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
+            <option value="constant">Konstante Leistung</option>
+            <option value="on-off">Ein/Aus</option>
+          </select>
+        </Field>
+        <Field label={data.generatorMode === 'on-off' ? 'Nennleistung (Ein)' : 'Leistung'}>
+          <NumInput value={data.generatorPower} onChange={v => onUpdate({ generatorPower: v })} min={500} max={50000} step={500} unit="W" />
+        </Field>
+        {data.generatorMode === 'on-off' && (
+          <>
+            <Field label="Einschalttemperatur (Puffer oben)">
+              <NumInput value={data.generatorOnTemp} onChange={v => onUpdate({ generatorOnTemp: v })} min={30} max={80} step={1} unit="°C" />
+            </Field>
+            <Field label="Ausschalttemperatur (Puffer oben)">
+              <NumInput value={data.generatorOffTemp} onChange={v => onUpdate({ generatorOffTemp: v })} min={35} max={90} step={1} unit="°C" />
+            </Field>
+          </>
+        )}
+      </Section>
+      <Section title="Primärpumpe">
+        <Field label="Volumenstrom">
+          <NumInput value={data.primaryFlow} onChange={v => onUpdate({ primaryFlow: v })} min={0.05} max={5} step={0.05} unit="m³/h" />
+        </Field>
+      </Section>
+    </>
+  );
+}
+
 function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<PipeData>) => void }) {
   return (
     <Section title="Rohr">
@@ -185,6 +242,12 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         )}
         {selectedNode?.type === 'tee' && (
           <div className="mt-4 text-xs text-gray-400">T-Stück — keine einstellbaren Parameter.</div>
+        )}
+        {selectedNode?.type === 'buffer-source' && (
+          <BufferSourcePanel
+            data={selectedNode.data as BufferSourceData}
+            onUpdate={p => onUpdateNode(selectedNode.id, p)}
+          />
         )}
         {selectedEdge && (
           <PipePanel
