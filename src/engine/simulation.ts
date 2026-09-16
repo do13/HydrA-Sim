@@ -152,7 +152,19 @@ export function runSimulation(
       };
     }
 
-    result.push({ time: step * dt, radiators: radData, totalFlowM3h: hydraulics.totalFlowM3h, buffer: bufferSnap });
+    result.push({
+      time: step * dt,
+      radiators: radData,
+      totalFlowM3h: hydraulics.totalFlowM3h,
+      hydraulic: {
+        edgeFlows: hydraulics.edgeFlows,
+        edgePressureDrops: hydraulics.edgePressureDrops,
+        nodePressures: hydraulics.nodePressures,
+        nodeReturnTemps: hydraulics.nodeReturnTemps,
+        pumpPressurePa: hydraulics.pumpPressurePa,
+      },
+      buffer: bufferSnap,
+    });
     if (step === stepsToRun) break;
 
     // 6. Room temperature update (Euler forward)

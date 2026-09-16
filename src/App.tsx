@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -25,6 +25,7 @@ import { HydraulicsContext } from './context/HydraulicsContext';
 import { SimTimelineContext } from './context/SimTimelineContext';
 import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { runSimulation, type SimulationResult } from './engine/simulation';
+import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON } from './utils/export';
 
 import {
@@ -234,8 +235,34 @@ function FlowApp() {
     }, 0);
   }, [nodes, edges, globalParams]);
 
+  // When a timeline point is selected, override HydraulicsContext so ALL nodes/edges
+  // automatically see the hydraulic state at that simulation step.
+  const effectiveHydraulics = useMemo((): HydraulicResult | null => {
+    if (selectedTimeIdx === null || !simResult) return hydraulicResult;
+    const dp = simResult[selectedTimeIdx];
+    if (!dp?.hydraulic) return hydraulicResult;
+    const radiatorFlows: RadiatorFlow[] = dp.radiators.map(r => ({
+      nodeId: r.nodeId,
+      flowM3h: r.flowM3h,
+      availablePressurePa: r.availablePressurePa,
+      pressureDropPa: r.availablePressurePa,
+      upstreamPipeCapWh: 0,
+      returnTemp: r.returnTemp,
+      heatW: r.heatW,
+    }));
+    return {
+      radiatorFlows,
+      edgeFlows: dp.hydraulic.edgeFlows,
+      edgePressureDrops: dp.hydraulic.edgePressureDrops,
+      nodePressures: dp.hydraulic.nodePressures,
+      nodeReturnTemps: dp.hydraulic.nodeReturnTemps,
+      totalFlowM3h: dp.totalFlowM3h,
+      pumpPressurePa: dp.hydraulic.pumpPressurePa,
+    };
+  }, [selectedTimeIdx, simResult, hydraulicResult]);
+
   return (
-    <HydraulicsContext.Provider value={hydraulicResult}>
+    <HydraulicsContext.Provider value={effectiveHydraulics}>
       <SimTimelineContext.Provider value={{ point: selectedTimeIdx !== null && simResult ? simResult[selectedTimeIdx] ?? null : null }}>
         <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
         {/* Header */}

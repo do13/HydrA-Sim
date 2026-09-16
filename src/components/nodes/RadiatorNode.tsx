@@ -5,14 +5,13 @@ import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
 
 export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
-  const hydraulics = useHydraulics();
-  const { point } = useTimeline();
-  const { setNodes } = useReactFlow();
+  // effectiveHydraulics already reflects the timeline point when one is selected
+  const hydRad = useHydraulics()?.radiatorFlows.find(r => r.nodeId === id);
+  // simRad carries simulation-only fields: room temperature and valve position
+  const simRad = useTimeline().point?.radiators.find(r => r.nodeId === id);
 
+  const { setNodes } = useReactFlow();
   const isDisabled = !!data.disabled;
-  const simRad = point?.radiators.find(r => r.nodeId === id);
-  const hydRad = hydraulics?.radiatorFlows.find(r => r.nodeId === id);
-  const vPos = simRad?.valvePos;
 
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -37,7 +36,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
       <div className={`${isDisabled ? 'bg-gray-400' : 'bg-red-500'} text-white text-xs font-bold px-2 py-1 rounded-t-xl tracking-wide flex items-center gap-1`}>
         <span className="truncate flex-1">{data.label}</span>
         <button
-          className="nodrag shrink-0 text-white/70 hover:text-white leading-none"
+          className="nodrag shrink-0 text-white/70 hover:text-white"
           onClick={handleToggle}
           title={isDisabled ? 'Aktivieren' : 'Deaktivieren'}
         >
@@ -56,35 +55,31 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
           kVs {data.kVs} · {data.targetTemp} °C
         </div>
 
-        {/* Simulation-time overlay */}
-        {simRad && (
+        {hydRad !== undefined && (
           <div className="mt-1 pt-1 border-t border-red-100 text-xs space-y-0.5 text-center">
-            <div className="text-blue-700 font-semibold">{simRad.roomTemp.toFixed(1)} °C Raum</div>
-            <div className="text-green-700 font-medium">{simRad.heatW.toFixed(0)} W</div>
-            <div className="text-amber-600">RL {simRad.returnTemp.toFixed(1)} °C</div>
-            <div className="text-indigo-600">{simRad.flowM3h.toFixed(3)} m³/h</div>
-            {vPos !== undefined && (
-              <div className="flex items-center gap-1 justify-center">
-                <div className="w-16 h-1.5 rounded bg-gray-200 overflow-hidden">
-                  <div className="h-full rounded" style={{ width: `${vPos * 100}%`, background: `hsl(${vPos * 120}, 70%, 45%)` }} />
-                </div>
-                <span className="text-gray-500">{(vPos * 100).toFixed(0)}%</span>
-              </div>
+            {/* Room temperature and valve position come from simulation timeline only */}
+            {simRad && (
+              <div className="text-blue-700 font-semibold">{simRad.roomTemp.toFixed(1)} °C Raum</div>
             )}
-          </div>
-        )}
-
-        {/* Static hydraulic result */}
-        {!simRad && hydRad !== undefined && (
-          <div className="mt-1 pt-1 border-t border-red-100 text-xs space-y-0.5 text-center">
-            <div className="text-indigo-600 font-medium">{hydRad.flowM3h.toFixed(3)} m³/h</div>
             {hydRad.heatW !== undefined && (
-              <div className="text-green-700 font-medium">{hydRad.heatW.toFixed(0)} W Ist</div>
+              <div className="text-green-700 font-medium">{hydRad.heatW.toFixed(0)} W</div>
             )}
             {hydRad.returnTemp !== undefined && (
               <div className="text-amber-600">RL {hydRad.returnTemp.toFixed(1)} °C</div>
             )}
+            <div className="text-indigo-600">{hydRad.flowM3h.toFixed(3)} m³/h</div>
             <div className="text-gray-500">Δp {(hydRad.availablePressurePa / 1000).toFixed(2)} kPa</div>
+            {simRad?.valvePos !== undefined && (
+              <div className="flex items-center gap-1 justify-center">
+                <div className="w-16 h-1.5 rounded bg-gray-200 overflow-hidden">
+                  <div
+                    className="h-full rounded"
+                    style={{ width: `${simRad.valvePos * 100}%`, background: `hsl(${simRad.valvePos * 120}, 70%, 45%)` }}
+                  />
+                </div>
+                <span className="text-gray-500">{(simRad.valvePos * 100).toFixed(0)}%</span>
+              </div>
+            )}
           </div>
         )}
       </div>
