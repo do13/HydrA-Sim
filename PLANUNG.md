@@ -1,0 +1,269 @@
+# HydrA-Sim – Planungsdokument
+
+> Simulationstool zur Veranschaulichung des hydraulischen Abgleichs
+
+---
+
+## 1. Projektziel
+
+HydrA-Sim visualisiert interaktiv, wie sich der hydraulische Abgleich auf das Aufheizverhalten eines Heizkreises auswirkt. Nutzer können ein Rohrnetz grafisch aufbauen, Heizkörper konfigurieren und zeitliche Verläufe von Raumtemperaturen, Volumenströmen und Drücken beobachten.
+
+---
+
+## 2. Technologiestack
+
+| Schicht | Technologie | Begründung |
+|---|---|---|
+| Framework | **React + TypeScript** | Komponentenmodell, Typsicherheit |
+| Build | **Vite** | Schneller Dev-Server, kein Backend nötig |
+| Netzwerk-Editor | **React Flow** (oder SVG/Canvas) | Drag-and-drop Knoten/Kanten für Rohrnetz |
+| Diagramme | **Recharts** | Zeitreihen der Raumtemperaturen, Volumenströme |
+| Styling | **Tailwind CSS** | Schnelles Layout |
+| Physik-Engine | **Reines TypeScript** im Browser | Kein Backend, alles clientseitig |
+
+---
+
+## 3. Physikalische Grundlagen
+
+### 3.1 Druckverlust im Rohr (Darcy-Weisbach, vereinfacht)
+
+$$\Delta p = R \cdot L$$
+
+$$R = \frac{\lambda \cdot \rho}{2 \cdot d} \cdot \left(\frac{\dot{V}}{A}\right)^2 \quad \left[\frac{\text{Pa}}{\text{m}}\right]$$
+
+- $\lambda$: Reibungsbeiwert (vereinfacht nach Blasius für glatte Rohre: $\lambda = 0{,}316 \cdot Re^{-0{,}25}$)
+- $d$: Innendurchmesser [m], $A$: Querschnittsfläche [m²]
+- $\rho$: Dichte Heizwasser ≈ 975 kg/m³ (bei ~65 °C)
+- $L$: **doppelte** eingegebene Länge (Vor- + Rücklauf)
+
+### 3.2 Heizkörper – Wärmeleistung (EN 442)
+
+$$\dot{Q} = \dot{Q}_{norm} \cdot \left(\frac{\Delta T_{log}}{\Delta T_{log,norm}}\right)^n$$
+
+- Normbedingungen: 75/65/20 °C → $\Delta T_{log,norm} = 49{,}83\,\text{K}$
+- Exponent $n \approx 1{,}3$ (typisch für Plattenheizkörper)
+- $\Delta T_{log} = \frac{T_{VL} - T_{RL}}{\ln\left(\frac{T_{VL} - T_{Raum}}{T_{RL} - T_{Raum}}\right)}$
+
+### 3.3 Ventil – Volumenstrom (kV-Wert)
+
+$$\dot{V} = k_V \cdot \sqrt{\frac{\Delta p}{1\,\text{bar}}} \quad \left[\frac{\text{m}^3}{\text{h}}\right]$$
+
+Das Thermostatventil skaliert den effektiven $k_V$:
+
+$$k_{V,eff} = k_{V,s} \cdot \text{hub}(T_{Raum}, T_{Soll}, P_B)$$
+
+$$\text{hub} = \text{clip}\left(1 - \frac{T_{Raum} - (T_{Soll} - P_B)}{P_B},\; 0,\; 1\right)$$
+
+### 3.4 Raummodell
+
+$$C_{Raum} \cdot \frac{dT_{Raum}}{dt} = \dot{Q}_{HK} - \dot{U} \cdot (T_{Raum} - T_{aussen})$$
+
+- $C_{Raum}$: Thermische Kapazität [Wh/K] (konfigurierbar)
+- $\dot{U}$: Wärmedurchgangsverlust [W/K] (konfigurierbar)
+- $T_{aussen}$: Außentemperatur (global, feste Eingabe)
+- Euler-Vorwärts-Integration mit einstellbarer Zeitschrittweite (typisch 30–60 s)
+
+### 3.5 Hydraulisches Netzwerk – Lösung
+
+Das Netz wird als gerichteter Graph modelliert. Die Drücke an Knoten und Volumenströme in Zweigen werden iterativ gelöst:
+
+1. **Kirchhoff I**: Summe der Volumenströme in jedem Knoten = 0
+2. **Kirchhoff II**: Druckverlust entlang jeder Masche schließt sich
+3. Iterationsverfahren: **Newton-Raphson** (oder vereinfachte Hardy-Cross-Iteration)
+
+Die Pumpe liefert als Randbedingung:
+- **Ausbaustufe 1**: konstanter Differenzdruck $\Delta p_{Pumpe}$
+- **Ausbaustufe 1b**: konstanter Volumenstrom
+- **Ausbaustufe 2**: Kennlinie $\Delta p = f(\dot{V})$ (quadratisches Polynom)
+
+---
+
+## 4. Datenmodell
+
+### 4.1 Netzwerk-Graph
+
+```typescript
+interface Node {
+  id: string;
+  type: 'pump' | 'tee' | 'radiator' | 'source';
+  position: { x: number; y: number };
+}
+
+interface Pipe {
+  id: string;
+  from: string; // Node-ID
+  to: string;   // Node-ID
+  innerDiameter: number;  // mm
+  length: number;         // m (Eingabe; Berechnung: × 2)
+}
+```
+
+### 4.2 Heizkörper
+
+```typescript
+interface Radiator {
+  nodeId: string;
+  nominalPower: number;       // W bei 75/65/20
+  kVs: number;                // m³/h (max. Ventilöffnung)
+  thermostat: {
+    targetTemp: number;       // °C, 12–28
+    proportionalBand: number; // K, 1–5
+  };
+  room: {
+    startTemp: number;        // °C
+    heatCapacity: number;     // Wh/K
+    heatLoss: number;         // W/K
+  };
+}
+```
+
+### 4.3 Pumpe (Ausbaustufe 1)
+
+```typescript
+interface Pump {
+  mode: 'constant-pressure' | 'constant-flow' | 'curve';
+  constantPressure?: number;  // Pa
+  constantFlow?: number;      // m³/h
+  curve?: { flow: number; pressure: number }[]; // Stützpunkte
+}
+```
+
+### 4.4 Wärmequelle (Ausbaustufe 1)
+
+```typescript
+interface HeatSource {
+  supplyTemp: number;  // °C, konstant
+}
+```
+
+---
+
+## 5. UI-Struktur
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  HydrA-Sim                               [Simulation ▶] │
+├──────────────┬──────────────────────────┬───────────────┤
+│              │                          │               │
+│  Werkzeuge   │   Netzwerk-Editor        │  Eigenschaften│
+│  ─────────   │   (Canvas / React Flow)  │  (selektiertes│
+│  □ Rohr      │                          │   Element)    │
+│  ⊢ T-Stück   │   [Pumpe]──[Rohr]──[T]  │               │
+│  ⊡ Heizkörper│              ├──[HK1]   │  ○ Pumpe      │
+│              │              └──[HK2]   │    Δp: 5000 Pa│
+│  Globale     │                          │               │
+│  Parameter   │                          │  ○ Heizkörper │
+│  ─────────   │                          │    Q: 1500 W  │
+│  T_VL: 70°C  │                          │    kVs: 0.4   │
+│  T_aussen:-5 │                          │    T_soll: 20°│
+│              │                          │    PB: 2 K    │
+└──────────────┴──────────────────────────┴───────────────┘
+│  Zeitreihen: T_Raum1 ── T_Raum2 ──  |  V̇_HK1 ── V̇_HK2 │
+│  [Diagramm-Bereich]                                      │
+└─────────────────────────────────────────────────────────┘
+```
+
+### Panels im Detail
+
+| Panel | Inhalt |
+|---|---|
+| **Werkzeuge** | Elemente per Drag-and-drop in Canvas ziehen; globale Parameter (T_VL, T_außen, Simulationsdauer, Zeitschritt) |
+| **Netzwerk-Editor** | Interaktiver Canvas; Knoten verbinden durch Klick auf Ports; Rohre als Kanten mit Längen-/Durchmesser-Label |
+| **Eigenschaften** | Kontextabhängiges Panel für gewählten Knoten/Kante |
+| **Zeitreihen** | Temperatur- und Volumenstromverläufe nach Simulation |
+
+---
+
+## 6. Implementierungsphasen
+
+### Phase 1 – Grundgerüst & Netzwerk-Editor
+- [ ] Vite + React + TypeScript Projekt anlegen
+- [ ] Tailwind CSS einrichten
+- [ ] React Flow (oder eigene Canvas-Implementierung) integrieren
+- [ ] Knoten-Typen: Quelle, Pumpe, T-Stück, Heizkörper
+- [ ] Rohr-Kanten mit editierbaren Eigenschaften (Länge, Durchmesser)
+- [ ] Eigenschaftspanel (rechte Sidebar)
+
+### Phase 2 – Physik-Engine (hydraulisch)
+- [ ] Datenstrukturen für Netzwerk-Graph
+- [ ] Druckverlust-Berechnung pro Rohr
+- [ ] kV-Wert-Berechnung pro Ventil
+- [ ] Hardy-Cross / Newton-Raphson Solver für Volumenströme
+- [ ] Pumpen-Randbedingung (konstanter Druck)
+
+### Phase 3 – Thermisches Modell & Zeitreihen-Simulation
+- [ ] Raummodell (Euler-Integration)
+- [ ] Heizkörper-Leistungsberechnung (EN 442)
+- [ ] Thermostatventil-Regelung
+- [ ] Simulationsschleife mit einstellbarer Zeitschrittweite
+- [ ] Ergebnis-Zeitreihen (T_Raum, V̇, Q per Heizkörper)
+
+### Phase 4 – Visualisierung der Ergebnisse
+- [ ] Recharts-Zeitreihendiagramme
+- [ ] Farbcodierung der Knoten nach Temperatur / Volumenstrom im Editor
+- [ ] Export der Zeitreihendaten (CSV)
+
+### Phase 5 – Pufferspeicher & Primärkreis *(Ausbaustufe 2)*
+- [ ] Pufferspeicher-Modell mit Schichtung
+  - Diskretisierung in N Schichten (z. B. 10–20)
+  - Auftriebsgetriebene Umschichtung (wenn kälter über wärmer)
+  - Turbulente Durchmischung: $\dot{m}_{mix} = \alpha \cdot |\dot{m}|$ pro Schichtgrenze
+- [ ] Primärpumpe mit Kennlinie
+- [ ] Wärmeerzeuger mit einstellbarer min/max-Leistung
+- [ ] Regelung für Wärmeerzeuger in Abhängigkeit von
+  - Puffertemperatur oder alternativ
+  - Vorlauftemperatur Sekundär
+- [ ] Hydraulische Kopplung Primär ↔ Sekundär (Weiche / Pufferein-/auslass)
+
+---
+
+## 7. Berechnungsdetails – Pufferspeicher (Ausbaustufe 2)
+
+### Schichtmodell
+
+Der Speicher wird in $N$ Schichten gleicher Höhe diskretisiert:
+
+$$C_i \cdot \frac{dT_i}{dt} = \dot{m}_{in} \cdot c_p \cdot T_{in} - \dot{m}_{out} \cdot c_p \cdot T_i + \dot{Q}_{leitung,i} + \dot{Q}_{mix,i}$$
+
+**Netto-Massenstrom** zwischen Primär- und Sekundärkreis:
+
+$$\dot{m}_{netto} = \dot{m}_{primär} - \dot{m}_{sekundär}$$
+
+- $\dot{m}_{netto} > 0$: Überschuss fließt von oben nach unten (Beladung überwiegt)
+- $\dot{m}_{netto} < 0$: Entladung überwiegt, Rücklauf steigt auf
+
+**Turbulente Durchmischung** (vereinfacht nach Bahnfleth/Musser):
+
+$$\dot{Q}_{mix,i} = \lambda_{eff} \cdot A_{quer} \cdot \frac{T_{i+1} - T_i}{\Delta z}$$
+
+Effektive thermische Leitfähigkeit bei turbulenter Strömung:
+
+$$\lambda_{eff} = \lambda_{Wasser} + \alpha_{turb} \cdot \rho \cdot c_p \cdot |\dot{V}| / A_{quer}$$
+
+mit $\alpha_{turb} \approx 0{,}01$–$0{,}05$ (empirischer Faktor, konfigurierbar).
+
+---
+
+## 8. Offene Fragen / Entscheidungspunkte
+
+| # | Frage | Optionen |
+|---|---|---|
+| 1 | Netzwerk-Editor-Bibliothek | React Flow (fertig, lizenziert) vs. eigener SVG-Canvas (mehr Kontrolle) |
+| 2 | Solver-Genauigkeit | Hardy-Cross (einfacher) vs. Newton-Raphson (schneller konvergent) |
+| 3 | Anzahl Schichten im Puffer | 10 (schnell) vs. 20 (genauer) |
+| 4 | Rücklauftemperatur-Berechnung | Aus Energiebilanz am HK (iterativ) vs. vereinfachte Spreizung |
+| 5 | Datenexport | CSV reicht? Oder auch JSON-Export des Netzwerks zum Speichern/Laden? |
+| 6 | Mobile / Responsive | Nur Desktop-Browser als Ziel? |
+
+---
+
+## 9. Offene technische Anmerkungen
+
+- Euler-Integration kann bei großen Zeitschritten instabil werden → Zeitschritt automatisch begrenzen auf $\Delta t < C_{min} / \dot{U}_{max}$
+- Hydraulischer Solver muss bei jedem Thermostat-Schritt neu ausgeführt werden (Ventilstellung ändert Netzwerk)
+- Für realistische Rücklauftemperatur: Iteration über Rücklauftemp nötig, da $\Delta T_{log}$ von ihr abhängt
+- Mindest-Öffnung des Thermostatventils = 0 (vollständiges Schließen möglich)
+
+---
+
+*Erstellt: 2026-09-16 | Version: 0.1-draft*

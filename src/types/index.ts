@@ -1,0 +1,81 @@
+import type { Node, Edge, XYPosition } from '@xyflow/react';
+
+// Node data types — must extend Record<string, unknown> for React Flow
+export type SourceData = Record<string, unknown> & {
+  label: string;
+  supplyTemp: number; // °C
+};
+
+export type PumpData = Record<string, unknown> & {
+  label: string;
+  mode: 'constant-pressure' | 'constant-flow';
+  constantPressure: number; // Pa
+  constantFlow: number; // m³/h
+};
+
+export type TeeData = Record<string, unknown> & {
+  label: string;
+};
+
+export type RadiatorData = Record<string, unknown> & {
+  label: string;
+  nominalPower: number; // W at 75/65/20 °C
+  kVs: number; // m³/h (fully open valve)
+  targetTemp: number; // °C, 12–28
+  proportionalBand: number; // K, 1–5
+  roomStartTemp: number; // °C
+  roomHeatCapacity: number; // Wh/K
+  roomHeatLoss: number; // W/K
+};
+
+export type PipeData = Record<string, unknown> & {
+  innerDiameter: number; // mm
+  length: number; // m (single; doubled internally for supply+return)
+};
+
+// Typed React Flow node/edge aliases
+export type SourceNodeT = Node<SourceData, 'source'>;
+export type PumpNodeT = Node<PumpData, 'pump'>;
+export type TeeNodeT = Node<TeeData, 'tee'>;
+export type RadiatorNodeT = Node<RadiatorData, 'radiator'>;
+export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT;
+export type PipeEdgeData = Edge<PipeData>;
+
+export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator';
+
+export interface GlobalParams {
+  outsideTemp: number; // °C
+  simDuration: number; // seconds
+  timeStep: number; // seconds
+}
+
+let _idCounter = Date.now();
+
+export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): HydraNode {
+  const id = `${kind}-${++_idCounter}`;
+  switch (kind) {
+    case 'source':
+      return { id, type: 'source' as const, position, data: { label: 'Wärmequelle', supplyTemp: 70 } };
+    case 'pump':
+      return {
+        id, type: 'pump' as const, position,
+        data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5 },
+      };
+    case 'tee':
+      return { id, type: 'tee' as const, position, data: { label: 'T-Stück' } };
+    case 'radiator':
+      return {
+        id, type: 'radiator' as const, position,
+        data: {
+          label: 'Heizkörper',
+          nominalPower: 1500,
+          kVs: 0.4,
+          targetTemp: 20,
+          proportionalBand: 2,
+          roomStartTemp: 15,
+          roomHeatCapacity: 50,
+          roomHeatLoss: 100,
+        },
+      };
+  }
+}
