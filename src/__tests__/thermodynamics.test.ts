@@ -46,4 +46,22 @@ describe('computeRadiatorHeat – EN 442', () => {
     expect(returnTemp).toBeGreaterThan(20);
     expect(returnTemp).toBeLessThan(70);
   });
+
+  it('heat output is bounded by energy balance at very low flow', () => {
+    // At near-zero flow the EN 442 formula previously returned ~1200 W (bug)
+    const flowM3h = 0.001;
+    const { heatW } = computeRadiatorHeat(flowM3h, 70, 20, 1500);
+    const m_dot = flowM3h / 3600 * 975;
+    const Q_max = m_dot * 4180 * (70 - 20); // strict energy-balance upper bound
+    expect(heatW).toBeLessThanOrEqual(Q_max + 1); // 1 W tolerance
+    expect(heatW).toBeGreaterThanOrEqual(0);
+  });
+
+  it('heat output is monotonically increasing with flow at constant temperatures', () => {
+    const flows = [0.01, 0.05, 0.1, 0.3, 0.6];
+    const heats = flows.map(f => computeRadiatorHeat(f, 70, 20, 1500).heatW);
+    for (let i = 1; i < heats.length; i++) {
+      expect(heats[i]).toBeGreaterThanOrEqual(heats[i - 1]);
+    }
+  });
 });

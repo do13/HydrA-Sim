@@ -41,14 +41,17 @@ export function computeRadiatorHeat(
     const Q_EN = nominalPower * Math.pow(dtl / DT_LOG_NORM, N_EXPONENT);
     const T_RL_new = supplyTemp - Q_EN / (m_dot * CP);
 
-    if (T_RL_new < roomTemp + 0.1) break;
+    // Low-flow limit: water equilibrates with room; update T_RL before breaking
+    if (T_RL_new < roomTemp + 0.1) { T_RL = roomTemp + 0.1; break; }
     if (Math.abs(T_RL_new - T_RL) < 0.005) { T_RL = T_RL_new; break; }
     T_RL = 0.4 * T_RL + 0.6 * T_RL_new; // damped update
   }
 
   T_RL = Math.max(roomTemp + 0.1, T_RL);
   const dtl = dtLog(supplyTemp, T_RL, roomTemp);
-  const heatW = Math.max(0, nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, N_EXPONENT));
+  const heatW_EN = Math.max(0, nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, N_EXPONENT));
+  // Energy balance: heat can never exceed what the flow actually carries (ṁ · cₚ · ΔT)
+  const heatW = Math.min(heatW_EN, m_dot * CP * (supplyTemp - T_RL));
 
-  return { heatW, returnTemp: T_RL };
+  return { heatW: Math.max(0, heatW), returnTemp: T_RL };
 }

@@ -29,9 +29,12 @@ function valveR(kVs: number, position: number): number {
   return 1e5 / (kVm3s * kVm3s);
 }
 
-/** Proportional thermostat valve opening (0 = closed, 1 = fully open). */
+/**
+ * Thermostat valve opening: 100% at (target − PB/2), 50% at target, 0% at (target + PB/2).
+ * Centring the band at the setpoint lets the system reach a stable equilibrium AT the setpoint.
+ */
 export function thermostatPos(data: RadiatorData, roomTemp: number): number {
-  return Math.min(1, Math.max(0, (data.targetTemp - roomTemp) / data.proportionalBand));
+  return Math.min(1, Math.max(0, 0.5 + (data.targetTemp - roomTemp) / data.proportionalBand));
 }
 
 // ── Tree model ────────────────────────────────────────────────────────────────
@@ -99,6 +102,7 @@ export interface RadiatorFlow {
   pressureDropPa: number;      // = availablePressurePa for terminal node
   upstreamPipeCapWh: number;   // water thermal mass upstream of this radiator
   returnTemp?: number;
+  heatW?: number;              // actual heat output at current conditions
 }
 
 export interface HydraulicResult {
@@ -144,11 +148,14 @@ function distributeNode(
     const Q = Math.sqrt(Math.max(0, availDp / node.R_valve));
     const flowM3h = Q * 3600;
     let returnTemp: number | undefined;
+    let heatW: number | undefined;
     const radNode = s.allNodes.find(n => n.id === node.nodeId);
     if (radNode) {
       const d = radNode.data as RadiatorData;
       const roomTemp = s.radiatorTemps.get(node.nodeId) ?? d.roomStartTemp;
-      returnTemp = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower).returnTemp;
+      const heat = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower);
+      returnTemp = heat.returnTemp;
+      heatW = heat.heatW;
     }
     s.radiatorFlows.push({
       nodeId: node.nodeId,
@@ -157,6 +164,7 @@ function distributeNode(
       pressureDropPa: availDp,
       upstreamPipeCapWh: accCap,
       returnTemp,
+      heatW,
     });
     return;
   }

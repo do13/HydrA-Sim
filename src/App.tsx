@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -22,8 +22,10 @@ import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { Charts } from './components/Charts';
 import { HydraulicsContext } from './context/HydraulicsContext';
+import { SimTimelineContext } from './context/SimTimelineContext';
 import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { runSimulation, type SimulationResult } from './engine/simulation';
+import { exportNetworkJSON, parseNetworkJSON } from './utils/export';
 
 import {
   createDefaultNode,
@@ -111,6 +113,23 @@ function FlowApp() {
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simTruncated, setSimTruncated] = useState(false);
   const [simRunning, setSimRunning] = useState(false);
+  const [selectedTimeIdx, setSelectedTimeIdx] = useState<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const net = parseNetworkJSON(ev.target?.result as string);
+      if (!net) { alert('Ungültige Netzwerk-Datei'); return; }
+      setNodes(net.nodes as HydraNode[]);
+      setEdges(net.edges as PipeEdgeData[]);
+      if (net.globalParams) setGlobalParams(net.globalParams);
+    };
+    reader.readAsText(file);
+    e.target.value = ''; // allow re-importing same file
+  }, [setNodes, setEdges]);
 
   const { screenToFlowPosition } = useReactFlow();
 
@@ -209,7 +228,8 @@ function FlowApp() {
 
   return (
     <HydraulicsContext.Provider value={hydraulicResult}>
-      <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
+      <SimTimelineContext.Provider value={{ point: selectedTimeIdx !== null && simResult ? simResult[selectedTimeIdx] ?? null : null }}>
+        <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
         {/* Header */}
         <header className="h-12 bg-blue-700 text-white flex items-center px-4 gap-3 shrink-0 shadow-md z-10">
           <span className="font-bold text-lg tracking-wide">HydrA-Sim</span>
@@ -231,6 +251,29 @@ function FlowApp() {
             >
               {simRunning ? '⏳ Berechne…' : '▶ Simulation'}
             </button>
+            <div className="border-l border-blue-500 pl-2 flex items-center gap-1.5">
+              <button
+                className="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                onClick={() => exportNetworkJSON(nodes, edges, globalParams)}
+                title="Netzwerk als JSON speichern"
+              >
+                ↓ JSON
+              </button>
+              <button
+                className="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                onClick={() => fileInputRef.current?.click()}
+                title="Netzwerk aus JSON laden"
+              >
+                ↑ JSON
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json"
+                className="hidden"
+                onChange={handleImport}
+              />
+            </div>
           </div>
         </header>
 
@@ -311,15 +354,17 @@ function FlowApp() {
           />
         </div>
 
-        {/* Charts panel */}
         {simResult && (
           <Charts
             result={simResult}
             truncated={simTruncated}
-            onClose={() => setSimResult(null)}
+            selectedTimeIdx={selectedTimeIdx}
+            onTimeSelect={idx => setSelectedTimeIdx(idx < 0 ? null : idx)}
+            onClose={() => { setSimResult(null); setSelectedTimeIdx(null); }}
           />
         )}
       </div>
+    </SimTimelineContext.Provider>
     </HydraulicsContext.Provider>
   );
 }
