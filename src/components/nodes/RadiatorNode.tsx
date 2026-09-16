@@ -1,35 +1,54 @@
-import { Handle, Position } from '@xyflow/react';
+import { Handle, Position, useReactFlow } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
-import type { RadiatorNodeT } from '../../types';
+import type { RadiatorNodeT, HydraNode, RadiatorData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
 
 export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
   const hydraulics = useHydraulics();
   const { point } = useTimeline();
+  const { setNodes } = useReactFlow();
 
-  // Prefer live simulation data at selected time; fall back to static hydraulic result
+  const isDisabled = !!data.disabled;
   const simRad = point?.radiators.find(r => r.nodeId === id);
   const hydRad = hydraulics?.radiatorFlows.find(r => r.nodeId === id);
-
-  // Valve position colour band (0=blue, 0.5=yellow, 1=green)
   const vPos = simRad?.valvePos;
+
+  const handleToggle = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setNodes(ns => ns.map(n =>
+      n.id === id
+        ? { ...n, data: { ...n.data, disabled: !(n.data as RadiatorData).disabled } }
+        : n
+    ) as HydraNode[]);
+  };
 
   return (
     <div
-      className={`rounded-xl border-2 bg-red-50 shadow-sm transition-shadow ${
-        selected ? 'border-red-600 shadow-red-200 shadow-md' : 'border-red-300'
+      className={`rounded-xl border-2 shadow-sm transition-all ${
+        isDisabled
+          ? 'bg-gray-50 border-gray-300 opacity-60'
+          : selected
+            ? 'bg-red-50 border-red-600 shadow-red-200 shadow-md'
+            : 'bg-red-50 border-red-300'
       }`}
       style={{ width: 164 }}
     >
-      <div className="bg-red-500 text-white text-xs font-bold px-2 py-1 rounded-t-xl text-center tracking-wide truncate">
-        {data.label}
+      <div className={`${isDisabled ? 'bg-gray-400' : 'bg-red-500'} text-white text-xs font-bold px-2 py-1 rounded-t-xl tracking-wide flex items-center gap-1`}>
+        <span className="truncate flex-1">{data.label}</span>
+        <button
+          className="nodrag shrink-0 text-white/70 hover:text-white leading-none"
+          onClick={handleToggle}
+          title={isDisabled ? 'Aktivieren' : 'Deaktivieren'}
+        >
+          {isDisabled ? '○' : '●'}
+        </button>
       </div>
+
       <div className="px-3 py-2">
-        {/* Radiator fins */}
         <div className="flex justify-center gap-0.5 mb-1.5">
           {[...Array(5)].map((_, i) => (
-            <div key={i} className="w-4 h-7 bg-red-200 rounded-sm border border-red-300" />
+            <div key={i} className={`w-4 h-7 rounded-sm border ${isDisabled ? 'bg-gray-200 border-gray-300' : 'bg-red-200 border-red-300'}`} />
           ))}
         </div>
         <div className="text-xs text-center text-red-800 font-semibold">{data.nominalPower} W</div>
@@ -47,13 +66,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
             {vPos !== undefined && (
               <div className="flex items-center gap-1 justify-center">
                 <div className="w-16 h-1.5 rounded bg-gray-200 overflow-hidden">
-                  <div
-                    className="h-full rounded transition-all"
-                    style={{
-                      width: `${vPos * 100}%`,
-                      background: `hsl(${vPos * 120}, 70%, 45%)`,
-                    }}
-                  />
+                  <div className="h-full rounded" style={{ width: `${vPos * 100}%`, background: `hsl(${vPos * 120}, 70%, 45%)` }} />
                 </div>
                 <span className="text-gray-500">{(vPos * 100).toFixed(0)}%</span>
               </div>
@@ -61,7 +74,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
           </div>
         )}
 
-        {/* Static hydraulic result (when no timeline selected) */}
+        {/* Static hydraulic result */}
         {!simRad && hydRad !== undefined && (
           <div className="mt-1 pt-1 border-t border-red-100 text-xs space-y-0.5 text-center">
             <div className="text-indigo-600 font-medium">{hydRad.flowM3h.toFixed(3)} m³/h</div>

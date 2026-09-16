@@ -72,6 +72,7 @@ function buildSubtree(
 
   if (node.type === 'radiator') {
     const d = node.data as RadiatorData;
+    if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 }; // effectively closed
     const roomTemp = temps.get(nodeId) ?? d.roomStartTemp;
     const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
     return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
@@ -110,6 +111,7 @@ export interface HydraulicResult {
   edgeFlows: Map<string, number>;         // edgeId → m³/h
   edgePressureDrops: Map<string, number>; // edgeId → Pa (pipe friction only)
   nodePressures: Map<string, number>;     // nodeId → Pa available
+  nodeReturnTemps: Map<string, number>;   // nodeId → °C return temperature
   totalFlowM3h: number;
   pumpPressurePa: number;
   error?: string;
@@ -234,14 +236,48 @@ export function solveHydraulics(
 
   distributeNode(downstream, Math.max(0, pumpPressure - dpMain), s, mainCap);
 
+  // Backwards pass: propagate return temperatures from leaves to root
+  const nodeReturnTemps = new Map<string, number>();
+  const circuitReturnTemp = computeReturnTemps(downstream, s.radiatorFlows, s.edgeFlows, nodeReturnTemps);
+  if (circuitReturnTemp != null) {
+    nodeReturnTemps.set(pump.id, circuitReturnTemp);
+    const srcEdge = edges.find(e => e.target === pump.id);
+    if (srcEdge) nodeReturnTemps.set(srcEdge.source, circuitReturnTemp);
+  }
+
   return {
     radiatorFlows: s.radiatorFlows,
     edgeFlows: s.edgeFlows,
     edgePressureDrops: s.edgePressureDrops,
     nodePressures: s.nodePressures,
+    nodeReturnTemps,
     totalFlowM3h: Q_total * 3600,
     pumpPressurePa: pumpPressure,
   };
+}
+
+/** Backwards pass: flow-weighted mixing of return temperatures from leaves up to root. */
+function computeReturnTemps(
+  node: LeafNode | TeeTreeNode,
+  radiatorFlows: RadiatorFlow[],
+  edgeFlows: Map<string, number>,
+  out: Map<string, number>
+): number | undefined {
+  if (node.kind === 'leaf') {
+    const T = radiatorFlows.find(r => r.nodeId === node.nodeId)?.returnTemp;
+    if (T != null) out.set(node.nodeId, T);
+    return T;
+  }
+  const T_a = computeReturnTemps(node.branchA.downstream, radiatorFlows, edgeFlows, out);
+  const T_b = computeReturnTemps(node.branchB.downstream, radiatorFlows, edgeFlows, out);
+  const Q_a = edgeFlows.get(node.branchA.edgeId) ?? 0;
+  const Q_b = edgeFlows.get(node.branchB.edgeId) ?? 0;
+  const Q_tot = Q_a + Q_b;
+  const T_mix = Q_tot > 1e-9
+    ? ((T_a ?? 0) * Q_a + (T_b ?? 0) * Q_b) / Q_tot
+    : (T_a ?? T_b);
+  if (T_mix != null) out.set(node.nodeId, T_mix);
+  return T_mix;
 }
 
 function empty(error: string): HydraulicResult {
@@ -250,6 +286,7 @@ function empty(error: string): HydraulicResult {
     edgeFlows: new Map(),
     edgePressureDrops: new Map(),
     nodePressures: new Map(),
+    nodeReturnTemps: new Map(),
     totalFlowM3h: 0,
     pumpPressurePa: 0,
     error,

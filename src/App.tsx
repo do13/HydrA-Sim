@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -47,7 +47,7 @@ const initialNodes: HydraNode[] = [
     id: 'source-0',
     type: 'source',
     position: { x: 60, y: 210 },
-    data: { label: 'Wärmequelle', supplyTemp: 70 },
+    data: { label: 'Wärmequelle', supplyTemp: 50 },
   },
   {
     id: 'pump-0',
@@ -71,9 +71,9 @@ const initialNodes: HydraNode[] = [
       kVs: 0.4,
       targetTemp: 20,
       proportionalBand: 2,
-      roomStartTemp: 15,
-      roomHeatCapacity: 50,
-      roomHeatLoss: 100,
+      roomStartTemp: 18,
+      roomHeatCapacity: 500,
+      roomHeatLoss: 15,
     },
   },
   {
@@ -84,11 +84,11 @@ const initialNodes: HydraNode[] = [
       label: 'HK Schlafzimmer',
       nominalPower: 1000,
       kVs: 0.3,
-      targetTemp: 18,
+      targetTemp: 20,
       proportionalBand: 2,
-      roomStartTemp: 14,
-      roomHeatCapacity: 40,
-      roomHeatLoss: 80,
+      roomStartTemp: 18,
+      roomHeatCapacity: 400,
+      roomHeatLoss: 12,
     },
   },
 ];
@@ -105,9 +105,9 @@ function FlowApp() {
   const [edges, setEdges, onEdgesChange] = useEdgesState<PipeEdgeData>(initialEdges);
   const [globalParams, setGlobalParams] = useState<GlobalParams>({
     outsideTemp: -5,
-    simDuration: 7200,
+    simDuration: 36000,
     timeStep: 60,
-    valveActuatorTime: 180,
+    valveActuatorTime: 600,
   });
   const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
@@ -115,6 +115,27 @@ function FlowApp() {
   const [simRunning, setSimRunning] = useState(false);
   const [selectedTimeIdx, setSelectedTimeIdx] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSolveHydraulics = useCallback(() => {
+    const radiatorTemps = new Map(
+      nodes.filter(n => n.type === 'radiator')
+        .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
+    );
+    const sourceNode = nodes.find(n => n.type === 'source');
+    const bufNode = nodes.find(n => n.type === 'buffer-source');
+    const supplyTemp = bufNode
+      ? (bufNode.data as BufferSourceData).bufferInitTemp
+      : ((sourceNode?.data as SourceData)?.supplyTemp ?? 70);
+    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp }));
+  }, [nodes, edges]);
+
+  // Auto-solve hydraulics 400 ms after any network change
+  useEffect(() => {
+    if (solveTimerRef.current) clearTimeout(solveTimerRef.current);
+    solveTimerRef.current = setTimeout(handleSolveHydraulics, 400);
+    return () => { if (solveTimerRef.current) clearTimeout(solveTimerRef.current); };
+  }, [handleSolveHydraulics]);
 
   const handleImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -189,19 +210,6 @@ function FlowApp() {
     },
     [setEdges]
   );
-
-  const handleSolveHydraulics = useCallback(() => {
-    const radiatorTemps = new Map(
-      nodes.filter(n => n.type === 'radiator')
-        .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
-    );
-    const sourceNode = nodes.find(n => n.type === 'source');
-    const bufNode = nodes.find(n => n.type === 'buffer-source');
-    const supplyTemp = bufNode
-      ? (bufNode.data as BufferSourceData).bufferInitTemp
-      : ((sourceNode?.data as SourceData)?.supplyTemp ?? 70);
-    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp }));
-  }, [nodes, edges]);
 
   const handleRunSimulation = useCallback(() => {
     setSimRunning(true);

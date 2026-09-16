@@ -61,7 +61,6 @@ describe('bufferStorage – stepBuffer', () => {
     }
 
     const E_after = T.reduce((s, t) => s + t, 0) * (baseCfg.volume / 10) * RHO * CP;
-    const E_input = Q_prim * RHO * CP * (T_prim_in - T[0]) * dt * n_steps; // rough estimate
     // E_after should be > E_before
     expect(E_after).toBeGreaterThan(E_before);
   });

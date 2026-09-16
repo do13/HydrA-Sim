@@ -90,7 +90,7 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
   };
 
   return (
-    <div className="bg-white border-t border-gray-200 shrink-0" style={{ height: 310 }}>
+    <div className="bg-white border-t border-gray-200 shrink-0" style={{ height: 342 }}>
       <div className="flex items-center px-4 py-1.5 border-b border-gray-100 bg-gray-50 gap-3">
         <span className="text-sm font-semibold text-gray-700">Simulationsergebnisse</span>
         <span className="text-xs text-gray-400">
@@ -98,26 +98,39 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
         </span>
         {selectedTimeIdx !== null && (
           <span className="text-xs text-indigo-600 font-medium">
-            ▶ t = {(result[selectedTimeIdx].time / 60).toFixed(0)} min
+            ▶ t = {(result[selectedTimeIdx].time / 60).toFixed(1)} min
           </span>
         )}
         {truncated && <span className="text-xs text-amber-600">⚠ auf {result.length} Schritte begrenzt</span>}
         {selectedTimeIdx !== null && (
-          <button
-            className="text-xs text-gray-400 hover:text-gray-600"
-            onClick={() => onTimeSelect(-1)}
-          >
-            Auswahl aufheben
+          <button className="text-xs text-gray-400 hover:text-gray-600" onClick={() => onTimeSelect(-1)}>
+            ✕ Auswahl
           </button>
         )}
         <button
           className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-0.5 rounded transition-colors"
           onClick={() => exportSimulationCSV(result)}
-          title="Zeitreihen als CSV herunterladen"
         >
           ↓ CSV
         </button>
-        <button onClick={onClose} className="text-gray-400 hover:text-gray-600">✕</button>
+        <button onClick={onClose} className="ml-auto text-gray-400 hover:text-gray-600">✕</button>
+      </div>
+
+      {/* Timeline slider */}
+      <div className="flex items-center gap-2 px-3 py-1 border-b border-gray-100 bg-gray-50/60">
+        <span className="text-xs text-gray-400 shrink-0 w-8">0</span>
+        <input
+          type="range"
+          min={0}
+          max={result.length - 1}
+          value={selectedTimeIdx ?? 0}
+          onChange={e => onTimeSelect(parseInt(e.target.value))}
+          className="flex-1 accent-indigo-500"
+          style={{ height: 4 }}
+        />
+        <span className="text-xs text-gray-400 shrink-0 w-12 text-right">
+          {(result[result.length - 1].time / 60).toFixed(0)} min
+        </span>
       </div>
 
       <div className="flex" style={{ height: 268 }}>

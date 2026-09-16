@@ -26,6 +26,7 @@ export type RadiatorData = Record<string, unknown> & {
   roomStartTemp: number; // °C
   roomHeatCapacity: number; // Wh/K
   roomHeatLoss: number; // W/K
+  disabled?: boolean; // when true the radiator is bypassed in hydraulics
 };
 
 export type PipeData = Record<string, unknown> & {

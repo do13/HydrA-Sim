@@ -1,8 +1,11 @@
 import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { PumpNodeT } from '../../types';
+import { useHydraulics } from '../../context/HydraulicsContext';
 
-export function PumpNode({ data, selected }: NodeProps<PumpNodeT>) {
+export function PumpNode({ id, data, selected }: NodeProps<PumpNodeT>) {
+  const hydraulics = useHydraulics();
+  const returnTemp = hydraulics?.nodeReturnTemps.get(id);
   const desc =
     data.mode === 'constant-pressure'
       ? `${(data.constantPressure / 1000).toFixed(1)} kPa`
@@ -24,6 +27,9 @@ export function PumpNode({ data, selected }: NodeProps<PumpNodeT>) {
         <div className="text-xs text-orange-400">
           {data.mode === 'constant-pressure' ? 'Δp konstant' : 'V̇ konstant'}
         </div>
+        {returnTemp !== undefined && (
+          <div className="text-xs text-amber-600">RL {returnTemp.toFixed(1)} °C</div>
+        )}
       </div>
       <Handle type="target" position={Position.Left} style={{ background: '#10b981', width: 10, height: 10 }} />
       <Handle type="source" position={Position.Right} style={{ background: '#3b82f6', width: 10, height: 10 }} />
