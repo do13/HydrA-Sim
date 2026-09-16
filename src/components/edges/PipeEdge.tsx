@@ -1,6 +1,7 @@
 import { getBezierPath, EdgeLabelRenderer, BaseEdge } from '@xyflow/react';
 import type { EdgeProps } from '@xyflow/react';
 import type { PipeEdgeData } from '../../types';
+import { useHydraulics } from '../../context/HydraulicsContext';
 
 export function PipeEdge({
   id,
@@ -13,6 +14,8 @@ export function PipeEdge({
     sourceX, sourceY, sourcePosition,
     targetX, targetY, targetPosition,
   });
+  const hydraulics = useHydraulics();
+  const computedFlow = hydraulics?.edgeFlows.get(id);
 
   return (
     <>
@@ -20,7 +23,7 @@ export function PipeEdge({
         id={id}
         path={edgePath}
         style={{
-          stroke: selected ? '#2563eb' : '#94a3b8',
+          stroke: selected ? '#2563eb' : computedFlow !== undefined ? '#6366f1' : '#94a3b8',
           strokeWidth: selected ? 3 : 2,
         }}
       />
@@ -30,7 +33,12 @@ export function PipeEdge({
             className="absolute pointer-events-auto bg-white border border-gray-200 rounded px-1.5 py-0.5 text-xs text-gray-600 shadow-sm select-none"
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}
           >
-            {data.length} m · DN{data.innerDiameter}
+            <span>{data.length} m · DN{data.innerDiameter}</span>
+            {computedFlow !== undefined && (
+              <span className="block text-indigo-600 font-medium">
+                {computedFlow.toFixed(3)} m³/h
+              </span>
+            )}
           </div>
         </EdgeLabelRenderer>
       )}

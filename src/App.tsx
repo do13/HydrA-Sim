@@ -19,6 +19,10 @@ import { RadiatorNode } from './components/nodes/RadiatorNode';
 import { PipeEdge } from './components/edges/PipeEdge';
 import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
+import { Charts } from './components/Charts';
+import { HydraulicsContext } from './context/HydraulicsContext';
+import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
+import { runSimulation, type SimulationResult } from './engine/simulation';
 
 import {
   createDefaultNode,
@@ -27,6 +31,7 @@ import {
   type HydraNodeKind,
   type GlobalParams,
   type PipeData,
+  type RadiatorData,
 } from './types';
 
 const nodeTypes = { source: SourceNode, pump: PumpNode, tee: TeeNode, radiator: RadiatorNode };
@@ -98,6 +103,10 @@ function FlowApp() {
     simDuration: 7200,
     timeStep: 60,
   });
+  const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
+  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
+  const [simTruncated, setSimTruncated] = useState(false);
+  const [simRunning, setSimRunning] = useState(false);
 
   const { screenToFlowPosition } = useReactFlow();
 
@@ -158,70 +167,151 @@ function FlowApp() {
     [setEdges]
   );
 
+  const handleSolveHydraulics = useCallback(() => {
+    const radiatorTemps = new Map(
+      nodes.filter(n => n.type === 'radiator')
+        .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
+    );
+    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps));
+  }, [nodes, edges]);
+
+  const handleRunSimulation = useCallback(() => {
+    setSimRunning(true);
+    // Defer to allow UI to update before blocking compute
+    setTimeout(() => {
+      const { result, truncated, error } = runSimulation(nodes, edges, globalParams);
+      if (error) {
+        alert(`Simulation-Fehler: ${error}`);
+      } else {
+        setSimResult(result);
+        setSimTruncated(truncated);
+        // Also show hydraulic result from first step
+        if (result.length > 0) {
+          const radiatorTemps = new Map(
+            nodes.filter(n => n.type === 'radiator')
+              .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
+          );
+          setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps));
+        }
+      }
+      setSimRunning(false);
+    }, 0);
+  }, [nodes, edges, globalParams]);
+
   return (
-    <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
-      <header className="h-12 bg-blue-700 text-white flex items-center px-4 gap-3 shrink-0 shadow-md z-10">
-        <span className="font-bold text-lg tracking-wide">HydrA-Sim</span>
-        <span className="text-blue-300 text-xs hidden sm:block">
-          Hydraulischer Abgleich – Simulation
-        </span>
-        <div className="ml-auto">
-          <button
-            className="bg-green-500 hover:bg-green-400 active:bg-green-600 text-white font-semibold px-4 py-1.5 rounded-lg text-sm transition-colors"
-            onClick={() => alert('Simulation kommt in Phase 2–3 🔧')}
-          >
-            ▶ Simulation starten
-          </button>
+    <HydraulicsContext.Provider value={hydraulicResult}>
+      <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
+        {/* Header */}
+        <header className="h-12 bg-blue-700 text-white flex items-center px-4 gap-3 shrink-0 shadow-md z-10">
+          <span className="font-bold text-lg tracking-wide">HydrA-Sim</span>
+          <span className="text-blue-300 text-xs hidden sm:block">
+            Hydraulischer Abgleich – Simulation
+          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <button
+              className="bg-indigo-500 hover:bg-indigo-400 text-white font-semibold px-3 py-1.5 rounded-lg text-sm transition-colors"
+              onClick={handleSolveHydraulics}
+              title="Hydraulischen Gleichgewichtszustand berechnen (ohne Zeitreihe)"
+            >
+              ⚖ Abgleich
+            </button>
+            <button
+              disabled={simRunning}
+              className="bg-green-500 hover:bg-green-400 disabled:opacity-60 text-white font-semibold px-3 py-1.5 rounded-lg text-sm transition-colors"
+              onClick={handleRunSimulation}
+            >
+              {simRunning ? '⏳ Berechne…' : '▶ Simulation'}
+            </button>
+          </div>
+        </header>
+
+        {/* Hydraulic result banner */}
+        {hydraulicResult && (
+          <div className={`px-4 py-1.5 text-xs flex items-center gap-3 flex-wrap shrink-0 ${
+            hydraulicResult.error
+              ? 'bg-red-100 text-red-700 border-b border-red-200'
+              : 'bg-indigo-50 text-indigo-700 border-b border-indigo-200'
+          }`}>
+            {hydraulicResult.error ? (
+              <span>⚠ {hydraulicResult.error}</span>
+            ) : (
+              <>
+                <span className="font-semibold">Hydraulik (t=0)</span>
+                <span>Pumpe: {(hydraulicResult.pumpPressurePa / 1000).toFixed(2)} kPa</span>
+                <span>Gesamt: {hydraulicResult.totalFlowM3h.toFixed(3)} m³/h</span>
+                {hydraulicResult.radiatorFlows.map(r => {
+                  const n = nodes.find(x => x.id === r.nodeId);
+                  const lbl = n ? (n.data as RadiatorData).label : r.nodeId;
+                  return (
+                    <span key={r.nodeId} className="bg-indigo-100 rounded px-1">
+                      {lbl}: {r.flowM3h.toFixed(3)} m³/h
+                    </span>
+                  );
+                })}
+              </>
+            )}
+            <button className="ml-auto text-gray-400 hover:text-gray-600" onClick={() => setHydraulicResult(null)}>✕</button>
+          </div>
+        )}
+
+        {/* Main area */}
+        <div className="flex flex-1 overflow-hidden min-h-0">
+          <Toolbar
+            globalParams={globalParams}
+            onUpdateGlobal={p => setGlobalParams(prev => ({ ...prev, ...p }))}
+          />
+
+          <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              onConnect={onConnect}
+              fitView
+              fitViewOptions={{ padding: 0.2 }}
+              deleteKeyCode={['Backspace', 'Delete']}
+              snapToGrid
+              snapGrid={[10, 10]}
+              minZoom={0.3}
+              maxZoom={2}
+            >
+              <Background color="#d1d5db" gap={20} size={1} />
+              <Controls />
+              <MiniMap
+                nodeColor={n => {
+                  switch (n.type) {
+                    case 'source': return '#3b82f6';
+                    case 'pump': return '#f97316';
+                    case 'tee': return '#9ca3af';
+                    case 'radiator': return '#ef4444';
+                    default: return '#94a3b8';
+                  }
+                }}
+              />
+            </ReactFlow>
+          </div>
+
+          <PropertiesPanel
+            selectedNode={selectedNode}
+            selectedEdge={selectedEdge}
+            onUpdateNode={handleUpdateNode}
+            onUpdateEdge={handleUpdateEdge}
+          />
         </div>
-      </header>
 
-      <div className="flex flex-1 overflow-hidden">
-        <Toolbar
-          globalParams={globalParams}
-          onUpdateGlobal={p => setGlobalParams(prev => ({ ...prev, ...p }))}
-        />
-
-        <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            fitView
-            fitViewOptions={{ padding: 0.2 }}
-            deleteKeyCode={['Backspace', 'Delete']}
-            snapToGrid
-            snapGrid={[10, 10]}
-            minZoom={0.3}
-            maxZoom={2}
-          >
-            <Background color="#d1d5db" gap={20} size={1} />
-            <Controls />
-            <MiniMap
-              nodeColor={n => {
-                switch (n.type) {
-                  case 'source': return '#3b82f6';
-                  case 'pump': return '#f97316';
-                  case 'tee': return '#9ca3af';
-                  case 'radiator': return '#ef4444';
-                  default: return '#94a3b8';
-                }
-              }}
-            />
-          </ReactFlow>
-        </div>
-
-        <PropertiesPanel
-          selectedNode={selectedNode}
-          selectedEdge={selectedEdge}
-          onUpdateNode={handleUpdateNode}
-          onUpdateEdge={handleUpdateEdge}
-        />
+        {/* Charts panel */}
+        {simResult && (
+          <Charts
+            result={simResult}
+            truncated={simTruncated}
+            onClose={() => setSimResult(null)}
+          />
+        )}
       </div>
-    </div>
+    </HydraulicsContext.Provider>
   );
 }
 
