@@ -29,7 +29,7 @@
         "y": -120
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -94,7 +94,7 @@
         "y": -120
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -135,7 +135,7 @@
         "y": -110
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -152,7 +152,7 @@
         "y": 30
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -217,7 +217,7 @@
         "y": -130
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -258,7 +258,7 @@
         "y": -30
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -275,7 +275,7 @@
         "y": 160
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -381,7 +381,7 @@
         "y": -260
       },
       "data": {
-        "label": "T-Stück"
+        "label": "Junction"
       },
       "measured": {
         "width": 62,
@@ -395,7 +395,6 @@
     {
       "id": "pipe-2",
       "source": "tee-0",
-      "sourceHandle": "a",
       "target": "radiator-0",
       "type": "pipe",
       "data": {
@@ -407,7 +406,6 @@
     {
       "id": "pipe-3",
       "source": "tee-0",
-      "sourceHandle": "b",
       "target": "radiator-1",
       "type": "pipe",
       "data": {
@@ -420,7 +418,6 @@
       "id": "pipe-1789623822688",
       "source": "tee-1789623665372",
       "target": "tee-0",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
@@ -432,7 +429,6 @@
       "id": "pipe-1789623866548",
       "source": "tee-1789623665372",
       "target": "radiator-1789623665373",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
@@ -444,7 +440,6 @@
       "id": "pipe-1789623899996",
       "source": "tee-1789623665374",
       "target": "tee-1789623665372",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 16,
@@ -456,7 +451,6 @@
       "id": "pipe-1789623942055",
       "source": "tee-1789623665374",
       "target": "tee-1789623665375",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 16,
@@ -468,7 +462,6 @@
       "id": "pipe-1789623956969",
       "source": "tee-1789623665375",
       "target": "radiator-1789623665376",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
@@ -480,7 +473,6 @@
       "id": "pipe-1789623970700",
       "source": "tee-1789623665375",
       "target": "radiator-1789623665377",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
@@ -492,7 +484,6 @@
       "id": "pipe-1789624423387",
       "source": "tee-1789623665378",
       "target": "radiator-1789623665379",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 15,
@@ -514,7 +505,6 @@
       "id": "pipe-1789624615635",
       "source": "tee-1789623665380",
       "target": "tee-1789623665378",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 26,
@@ -526,7 +516,6 @@
       "id": "pipe-1789624626165",
       "source": "tee-1789623665380",
       "target": "tee-1789623665381",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 22,
@@ -538,7 +527,6 @@
       "id": "pipe-1789624690562",
       "source": "tee-1789623665381",
       "target": "radiator-1789623665382",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
@@ -550,7 +538,6 @@
       "id": "pipe-1789624709073",
       "source": "tee-1789623665381",
       "target": "radiator-1789623665383",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 15,
@@ -572,7 +559,6 @@
       "id": "pipe-1789625290018",
       "source": "tee-1789623665378",
       "target": "tee-1789623665389",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 20,
@@ -584,7 +570,6 @@
       "id": "pipe-1789625307457",
       "source": "tee-1789623665389",
       "target": "radiator-1789623665388",
-      "sourceHandle": "a",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
@@ -596,7 +581,6 @@
       "id": "pipe-1789625317406",
       "source": "tee-1789623665389",
       "target": "tee-1789623665374",
-      "sourceHandle": "b",
       "type": "pipe",
       "data": {
         "innerDiameter": 20,
