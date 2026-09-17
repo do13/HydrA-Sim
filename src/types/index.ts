@@ -27,6 +27,21 @@ export type RadiatorData = Record<string, unknown> & {
   roomHeatCapacity: number; // Wh/K
   roomHeatLoss: number; // W/K
   disabled?: boolean; // when true the radiator is bypassed in hydraulics
+  externalHeatSourceIds?: string[]; // IDs of external heat sources assigned to this radiator/room
+};
+
+/** Time interval for external heat input [seconds] */
+export type ExternalHeatEntry = {
+  startTime: number; // seconds
+  endTime: number;   // seconds (exclusive)
+  powerW: number;    // W
+};
+
+/** External heat source: list of time intervals with defined power output */
+export type ExternalHeatSource = {
+  id: string;
+  label: string;
+  entries: ExternalHeatEntry[];
 };
 
 export type PipeData = Record<string, unknown> & {
@@ -75,6 +90,7 @@ export interface GlobalParams {
   kvsMaxDpRadiator: number; // Pa – max valve+pipe ΔP at design point (prevents too-small kVs)
   kvsMaxFlowRadiator: number; // m³/h – max flow at 100% open (prevents too-large kVs)
   kvsMinSpread: number; // K – min supply-return spread at 100% open (prevents too-large kVs)
+  externalHeatSources: ExternalHeatSource[]; // List of external heat sources
 }
 
 let _idCounter = Date.now();
@@ -103,6 +119,7 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           roomStartTemp: 15,
           roomHeatCapacity: 50,
           roomHeatLoss: 100,
+          externalHeatSourceIds: [],
         },
       };
     case 'buffer-source':

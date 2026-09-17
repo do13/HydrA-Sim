@@ -1,5 +1,7 @@
 // EN 442 radiator heat output with return-temperature iteration
 
+import type { ExternalHeatSource } from '../types';
+
 const DT_LOG_NORM = 49.83; // K, log mean temperature difference at 75/65/20 °C
 const N_EXPONENT = 1.3; // typical panel radiator exponent
 const RHO = 975; // kg/m³ (water at ~65 °C)
@@ -70,4 +72,15 @@ export function computeRadiatorHeat(
   const dtl = dtLog(supplyTemp, T_RL, roomTemp);
   const heatW = nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, N_EXPONENT);
   return { heatW: Math.max(0, heatW), returnTemp: T_RL };
+}
+
+/** Calculate power from an external heat source at a given time point [W].
+ *  Returns 0 if no active interval matches the given time. */
+export function getExternalHeatPowerAtTime(source: ExternalHeatSource, timeSeconds: number): number {
+  for (const entry of source.entries) {
+    if (timeSeconds >= entry.startTime && timeSeconds < entry.endTime) {
+      return entry.powerW;
+    }
+  }
+  return 0;
 }

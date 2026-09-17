@@ -42,6 +42,7 @@ function stdDev(values: number[]): number {
 const baseParams: GlobalParams = {
   outsideTemp: -5, simDuration: 3600, timeStep: 60, valveActuatorTime: 0,
   kvsMaxDpRadiator: 10000, kvsMaxFlowRadiator: 0.5, kvsMinSpread: 3,
+  externalHeatSources: [],
 };
 
 // ── Convergence ───────────────────────────────────────────────────────────────

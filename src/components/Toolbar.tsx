@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { ExternalHeatModal } from './ExternalHeatModal';
 import type { GlobalParams, HydraNodeKind } from '../types';
 
 const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: string }[] = [
@@ -38,6 +40,8 @@ function NumField({
 }
 
 export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs }: ToolbarProps) {
+  const [showHeatModal, setShowHeatModal] = useState(false);
+
   const onDragStart = (e: React.DragEvent, kind: HydraNodeKind) => {
     e.dataTransfer.setData('application/hydra-node', kind);
     e.dataTransfer.effectAllowed = 'move';
@@ -124,6 +128,28 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs }: ToolbarP
           ⚙ kVs berechnen
         </button>
       </div>
+
+      <div className="border-t border-gray-200 mt-1 pt-3 space-y-2.5">
+        <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">Fremdwärmequellen</h3>
+        <button
+          onClick={() => setShowHeatModal(true)}
+          className="w-full bg-amber-600 hover:bg-amber-500 text-white font-semibold py-1.5 rounded-lg text-sm transition-colors"
+          title="Fremdwärmequellen definieren und verwalten"
+        >
+          ⚡ Verwalten
+        </button>
+        <p className="text-xs text-gray-500">
+          {globalParams.externalHeatSources.length} Quelle{globalParams.externalHeatSources.length !== 1 ? 'n' : ''}
+        </p>
+      </div>
+
+      {showHeatModal && (
+        <ExternalHeatModal
+          sources={globalParams.externalHeatSources}
+          onUpdate={sources => onUpdateGlobal({ externalHeatSources: sources })}
+          onClose={() => setShowHeatModal(false)}
+        />
+      )}
     </aside>
   );
 }

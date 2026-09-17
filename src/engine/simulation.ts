@@ -1,5 +1,5 @@
 import { solveHydraulics, thermostatPos } from './hydraulics';
-import { computeRadiatorHeat } from './thermodynamics';
+import { computeRadiatorHeat, getExternalHeatPowerAtTime } from './thermodynamics';
 import { stepBuffer, generatorOutletTemp, generatorOnOffPower } from './bufferStorage';
 import type { HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData, BufferSourceData } from '../types';
 
@@ -55,6 +55,23 @@ function avgReturnTemp(
   const totalFlow = radData.reduce((s, r) => s + r.flowM3h, 0);
   if (totalFlow < 1e-9) return fallback;
   return radData.reduce((s, r) => s + r.returnTemp * r.flowM3h, 0) / totalFlow;
+}
+
+/** Calculate total external heat power [W] for a radiator from all assigned external heat sources. */
+function getTotalExternalHeatPower(
+  radiatorData: RadiatorData,
+  globalParams: GlobalParams,
+  timeSeconds: number
+): number {
+  const sourceIds = radiatorData.externalHeatSourceIds ?? [];
+  let totalPowerW = 0;
+  for (const sourceId of sourceIds) {
+    const source = globalParams.externalHeatSources.find(s => s.id === sourceId);
+    if (source) {
+      totalPowerW += getExternalHeatPowerAtTime(source, timeSeconds);
+    }
+  }
+  return totalPowerW;
 }
 
 // ── Main simulation ───────────────────────────────────────────────────────────
@@ -180,8 +197,9 @@ export function runSimulation(
       const roomTemp = roomTemps.get(n.id)!;
       const entry = radData.find(r => r.nodeId === n.id)!;
       const C_eff = d.roomHeatCapacity + (pipeCapPerRad.get(n.id) ?? 0);
+      const externalHeatW = getTotalExternalHeatPower(d, globalParams, step * dt);
       roomTemps.set(n.id,
-        roomTemp + dt * (entry.heatW - d.roomHeatLoss * (roomTemp - globalParams.outsideTemp)) / (C_eff * 3600)
+        roomTemp + dt * (entry.heatW + externalHeatW - d.roomHeatLoss * (roomTemp - globalParams.outsideTemp)) / (C_eff * 3600)
       );
     }
 

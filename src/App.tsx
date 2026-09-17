@@ -113,6 +113,7 @@ function FlowApp() {
     kvsMaxDpRadiator: 10000,
     kvsMaxFlowRadiator: 0.5,
     kvsMinSpread: 3,
+    externalHeatSources: [],
   });
   const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
@@ -157,6 +158,7 @@ function FlowApp() {
           kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
           kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
           kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
+          externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
         }));
     };
     reader.readAsText(file);
@@ -483,6 +485,7 @@ function FlowApp() {
                 : ((nodes.find(n => n.type === 'source')?.data as SourceData)?.supplyTemp ?? 70)
             }
             outsideTemp={globalParams.outsideTemp}
+            globalParams={globalParams}
           />
         </div>
 

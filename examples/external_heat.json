@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "source-0",
+      "type": "source",
+      "position": { "x": 0, "y": 50 },
+      "data": {
+        "label": "Wärmequelle",
+        "supplyTemp": 70
+      }
+    },
+    {
+      "id": "pump-0",
+      "type": "pump",
+      "position": { "x": 150, "y": 50 },
+      "data": {
+        "label": "Pumpe",
+        "mode": "constant-pressure",
+        "constantPressure": 5000,
+        "constantFlow": 0.5
+      }
+    },
+    {
+      "id": "radiator-0",
+      "type": "radiator",
+      "position": { "x": 300, "y": 0 },
+      "data": {
+        "label": "Wohnzimmer",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 100,
+        "externalHeatSourceIds": ["external-heat-1"]
+      }
+    },
+    {
+      "id": "radiator-1",
+      "type": "radiator",
+      "position": { "x": 300, "y": 100 },
+      "data": {
+        "label": "Schlafzimmer",
+        "nominalPower": 1000,
+        "kVs": 0.3,
+        "targetTemp": 18,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 40,
+        "roomHeatLoss": 80
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "pipe-0",
+      "source": "source-0",
+      "target": "pump-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 2
+      }
+    },
+    {
+      "id": "pipe-1",
+      "source": "pump-0",
+      "target": "radiator-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 4
+      }
+    },
+    {
+      "id": "pipe-2",
+      "source": "pump-0",
+      "target": "radiator-1",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 6
+      }
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -5,
+    "simDuration": 3600,
+    "timeStep": 60,
+    "valveActuatorTime": 600,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 3,
+    "externalHeatSources": [
+      {
+        "id": "external-heat-1",
+        "label": "Solaranlage",
+        "entries": [
+          {
+            "startTime": 600,
+            "endTime": 1200,
+            "powerW": 200
+          },
+          {
+            "startTime": 1800,
+            "endTime": 2400,
+            "powerW": 150
+          }
+        ]
+      },
+      {
+        "id": "external-heat-2",
+        "label": "Abwärmenutzung",
+        "entries": [
+          {
+            "startTime": 0,
+            "endTime": 3600,
+            "powerW": 50
+          }
+        ]
+      }
+    ]
+  }
+}

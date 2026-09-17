@@ -10,6 +10,7 @@ import type {
   RadiatorData,
   PipeData,
   BufferSourceData,
+  GlobalParams,
 } from '../types';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
@@ -22,6 +23,7 @@ interface Props {
   onUpdateEdge: (id: string, partial: Partial<PipeData>) => void;
   supplyTemp: number;
   outsideTemp: number;
+  globalParams: GlobalParams;
 }
 
 // ── Shared form primitives ──────────────────────────────────────────────────
@@ -105,13 +107,14 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
 }
 
 function RadiatorPanel({
-  nodeId, data, onUpdate, supplyTemp, outsideTemp,
+  nodeId, data, onUpdate, supplyTemp, outsideTemp, globalParams,
 }: {
   nodeId: string;
   data: RadiatorData;
   onUpdate: (p: Record<string, unknown>) => void;
   supplyTemp: number;
   outsideTemp: number;
+  globalParams: GlobalParams;
 }) {
   const hydraulics = useHydraulics();
   const opPoint = hydraulics?.radiatorFlows.find(r => r.nodeId === nodeId);
@@ -184,6 +187,32 @@ function RadiatorPanel({
           <NumInput value={data.roomHeatLoss} onChange={v => onUpdate({ roomHeatLoss: v })} min={1} max={1000} step={5} unit="W/K" />
         </Field>
       </Section>
+      {globalParams.externalHeatSources.length > 0 && (
+        <Section title="Fremdwärmequellen">
+          <p className="text-xs text-gray-500 mb-2">Zugeordnete Wärmequellen:</p>
+          <div className="space-y-1.5">
+            {globalParams.externalHeatSources.map(source => {
+              const isAssigned = (data.externalHeatSourceIds ?? []).includes(source.id);
+              return (
+                <label key={source.id} className="flex items-center gap-2 text-sm cursor-pointer hover:bg-gray-50 p-1 rounded">
+                  <input
+                    type="checkbox"
+                    checked={isAssigned}
+                    onChange={e => {
+                      const newIds = e.target.checked
+                        ? [...(data.externalHeatSourceIds ?? []), source.id]
+                        : (data.externalHeatSourceIds ?? []).filter(id => id !== source.id);
+                      onUpdate({ externalHeatSourceIds: newIds });
+                    }}
+                    className="nodrag"
+                  />
+                  <span className="text-gray-700 flex-1">{source.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </Section>
+      )}
       {curveData.length > 0 && (
         <Section title="Kennlinie (EN 442)">
           <p className="text-xs text-gray-400 -mt-1 mb-1">Q & T_RL über Volumenstrom bei T_VL={T_VL.toFixed(0)} °C, T_Raum={T_room.toFixed(1)} °C</p>
@@ -321,7 +350,7 @@ function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<P
 
 // ── Main panel ──────────────────────────────────────────────────────────────
 
-export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUpdateEdge, supplyTemp, outsideTemp }: Props) {
+export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUpdateEdge, supplyTemp, outsideTemp, globalParams }: Props) {
   const isEmpty = !selectedNode && !selectedEdge;
 
   return (
@@ -353,6 +382,7 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
             supplyTemp={supplyTemp}
             outsideTemp={outsideTemp}
+            globalParams={globalParams}
           />
         )}
         {selectedNode?.type === 'tee' && (
