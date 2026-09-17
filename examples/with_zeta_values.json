@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "source-0",
+      "type": "source",
+      "position": { "x": 0, "y": 50 },
+      "data": {
+        "label": "Wärmequelle",
+        "supplyTemp": 70
+      }
+    },
+    {
+      "id": "pump-0",
+      "type": "pump",
+      "position": { "x": 150, "y": 50 },
+      "data": {
+        "label": "Pumpe",
+        "mode": "constant-pressure",
+        "constantPressure": 5000,
+        "constantFlow": 0.5
+      }
+    },
+    {
+      "id": "radiator-0",
+      "type": "radiator",
+      "position": { "x": 300, "y": 0 },
+      "data": {
+        "label": "Wohnzimmer",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 100,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "radiator-1",
+      "type": "radiator",
+      "position": { "x": 300, "y": 100 },
+      "data": {
+        "label": "Schlafzimmer",
+        "nominalPower": 1000,
+        "kVs": 0.3,
+        "targetTemp": 18,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 40,
+        "roomHeatLoss": 80,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "tee-0",
+      "type": "tee",
+      "position": { "x": 200, "y": 50 },
+      "data": {
+        "label": "Verteiler",
+        "zetaValue": 0.4
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "pipe-0",
+      "source": "source-0",
+      "target": "pump-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 2,
+        "zetaValue": 0
+      }
+    },
+    {
+      "id": "pipe-1",
+      "source": "pump-0",
+      "target": "tee-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 18,
+        "length": 3,
+        "zetaValue": 0.9
+      }
+    },
+    {
+      "id": "pipe-2",
+      "source": "tee-0",
+      "target": "radiator-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 4,
+        "zetaValue": 0.3
+      }
+    },
+    {
+      "id": "pipe-3",
+      "source": "tee-0",
+      "target": "radiator-1",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 6,
+        "zetaValue": 0.3
+      }
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -5,
+    "simDuration": 3600,
+    "timeStep": 60,
+    "valveActuatorTime": 600,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 3,
+    "externalHeatSources": []
+  }
+}

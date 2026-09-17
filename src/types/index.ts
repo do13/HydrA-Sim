@@ -15,6 +15,7 @@ export type PumpData = Record<string, unknown> & {
 
 export type TeeData = Record<string, unknown> & {
   label: string;
+  zetaValue?: number; // local resistance coefficient (dimensionless)
 };
 
 export type RadiatorData = Record<string, unknown> & {
@@ -49,6 +50,7 @@ export type PipeData = Record<string, unknown> & {
   length: number; // m (single; doubled internally for supply+return)
   labelOffsetX?: number; // flow-coordinate offset for draggable label
   labelOffsetY?: number;
+  zetaValue?: number; // local resistance coefficient (dimensionless), e.g. for fittings
 };
 
 /** Parallel buffer storage + heat generator (replaces SourceNode in Phase 5) */

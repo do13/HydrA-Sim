@@ -13,7 +13,9 @@ function pipeR(data: PipeData): number {
   const L = data.length * 2; // supply + return
   const d = data.innerDiameter / 1000;
   const A = Math.PI * (d / 2) ** 2;
-  return LAMBDA * (L / d) * WATER_DENSITY / (2 * A * A);
+  const zeta = data.zetaValue ?? 0; // local resistance coefficient
+  // Δp = (λ·L/D + ζ) · (ρ/2) · v² → R = (λ·L/D + ζ) · ρ / (2A²)
+  return (LAMBDA * (L / d) + zeta) * WATER_DENSITY / (2 * A * A);
 }
 
 /** Thermal mass of water in a pipe [Wh/K]. Accounts for supply+return. */
@@ -40,7 +42,7 @@ export function thermostatPos(data: RadiatorData, roomTemp: number): number {
 // ── Tree model ────────────────────────────────────────────────────────────────
 
 interface LeafNode { kind: 'leaf'; nodeId: string; R_valve: number; }
-interface JunctionNode { kind: 'junction'; nodeId: string; branches: Branch[]; }
+interface JunctionNode { kind: 'junction'; nodeId: string; zetaValue: number; branches: Branch[]; }
 interface Branch {
   edgeId: string;
   R_pipe: number;
@@ -55,7 +57,11 @@ function nodeR(n: LeafNode | JunctionNode): number {
   if (n.branches.length === 0) return 1e30; // dead end
   // Parallel: 1/√R_total = Σ(1/√R_i)
   const c = 1 / n.branches.reduce((sum, b) => sum + 1 / Math.sqrt(branchR(b)), 0);
-  return c * c;
+  const R_parallel = c * c;
+  // Add junction's own zeta-value contribution: R_zeta = ζ · ρ / (2A²)
+  // Using a mean pipe area estimate for the junction
+  const R_zeta = n.zetaValue > 0 ? n.zetaValue * WATER_DENSITY / 1000 : 0;
+  return R_parallel + R_zeta;
 }
 
 function buildSubtree(
@@ -79,6 +85,7 @@ function buildSubtree(
     return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
   }
   if (node.type === 'tee') {
+    const teeData = node.data as any;
     const outEdges = edges.filter(e => e.source === nodeId);
     const branches: Branch[] = [];
     for (const e of outEdges) {
@@ -88,7 +95,7 @@ function buildSubtree(
         branches.push({ edgeId: e.id, R_pipe: pipeR(pd), capWh: pipeCapWh(pd), downstream: d });
       }
     }
-    return { kind: 'junction', nodeId, branches };
+    return { kind: 'junction', nodeId, zetaValue: teeData.zetaValue ?? 0, branches };
   }
   return null;
 }

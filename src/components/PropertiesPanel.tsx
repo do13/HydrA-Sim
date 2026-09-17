@@ -11,10 +11,12 @@ import type {
   PipeData,
   BufferSourceData,
   GlobalParams,
+  TeeData,
 } from '../types';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
 import { computeRadiatorHeat } from '../engine/thermodynamics';
+import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 
 interface Props {
   selectedNode: HydraNode | null;
@@ -335,6 +337,7 @@ function BufferSourcePanel({ data, onUpdate }: { data: BufferSourceData; onUpdat
 }
 
 function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<PipeData>) => void }) {
+  const currentZeta = data.zetaValue ?? 0;
   return (
     <Section title="Rohr">
       <Field label="Innendurchmesser">
@@ -343,7 +346,52 @@ function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<P
       <Field label="Länge (einfach)">
         <NumInput value={data.length} onChange={v => onUpdate({ length: v })} min={0.1} max={1000} step={0.5} unit="m" />
       </Field>
-      <p className="text-xs text-gray-400 pt-1">Berechnung mit doppelter Länge (VL + RL)</p>
+      <Field label="Zeta-Wert (ζ)">
+        <div className="flex items-center gap-1">
+          <NumInput value={currentZeta} onChange={v => onUpdate({ zetaValue: v })} min={0} max={100} step={0.1} />
+          <span className="text-xs text-gray-400 shrink-0 w-8 text-right">{currentZeta.toFixed(2)}</span>
+        </div>
+      </Field>
+      <div className="flex flex-wrap gap-1 mt-1.5">
+        {ZETA_ADDABLES.map(tpl => (
+          <button
+            key={tpl.label}
+            onClick={() => onUpdate({ zetaValue: addZetaTemplate(currentZeta, tpl.value) })}
+            className="nodrag text-xs px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50 active:bg-blue-100 transition-colors"
+            title={`+${tpl.value}`}
+          >
+            +{tpl.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-400 pt-2">Berechnung mit doppelter Länge (VL + RL) · Druckabfall: Δp = λ(L/D) + ζ</p>
+    </Section>
+  );
+}
+
+function TeePanel({ data, onUpdate }: { data: TeeData; onUpdate: (p: Record<string, unknown>) => void }) {
+  const currentZeta = data.zetaValue ?? 0;
+  return (
+    <Section title="T-Stück / Junction">
+      <Field label="Zeta-Wert (ζ)">
+        <div className="flex items-center gap-1">
+          <NumInput value={currentZeta} onChange={v => onUpdate({ zetaValue: v })} min={0} max={100} step={0.1} />
+          <span className="text-xs text-gray-400 shrink-0 w-8 text-right">{currentZeta.toFixed(2)}</span>
+        </div>
+      </Field>
+      <div className="flex flex-wrap gap-1 mt-1.5">
+        {ZETA_ADDABLES.map(tpl => (
+          <button
+            key={tpl.label}
+            onClick={() => onUpdate({ zetaValue: addZetaTemplate(currentZeta, tpl.value) })}
+            className="nodrag text-xs px-2 py-0.5 rounded border border-cyan-300 text-cyan-700 hover:bg-cyan-50 active:bg-cyan-100 transition-colors"
+            title={`+${tpl.value}`}
+          >
+            +{tpl.label}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-gray-400 pt-2">Lokaler Widerstandsbeiwert für Druckabfall-Berechnung</p>
     </Section>
   );
 }
@@ -386,7 +434,10 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
           />
         )}
         {selectedNode?.type === 'tee' && (
-          <div className="mt-4 text-xs text-gray-400">Junction — keine einstellbaren Parameter.</div>
+          <TeePanel
+            data={selectedNode.data as TeeData}
+            onUpdate={p => onUpdateNode(selectedNode.id, p)}
+          />
         )}
         {selectedNode?.type === 'buffer-source' && (
           <BufferSourcePanel
