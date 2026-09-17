@@ -252,10 +252,10 @@ function FlowApp() {
     }));
     return {
       radiatorFlows,
-      edgeFlows: dp.hydraulic.edgeFlows,
-      edgePressureDrops: dp.hydraulic.edgePressureDrops,
-      nodePressures: dp.hydraulic.nodePressures,
-      nodeReturnTemps: dp.hydraulic.nodeReturnTemps,
+      edgeFlows: new Map(Object.entries(dp.hydraulic.edgeFlows)),
+      edgePressureDrops: new Map(Object.entries(dp.hydraulic.edgePressureDrops)),
+      nodePressures: new Map(Object.entries(dp.hydraulic.nodePressures)),
+      nodeReturnTemps: new Map(Object.entries(dp.hydraulic.nodeReturnTemps)),
       totalFlowM3h: dp.totalFlowM3h,
       pumpPressurePa: dp.hydraulic.pumpPressurePa,
     };

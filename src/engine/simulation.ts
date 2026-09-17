@@ -18,6 +18,13 @@ export interface SimDataPoint {
     availablePressurePa: number;
   }[];
   totalFlowM3h: number;
+  hydraulic: {
+    edgeFlows: Record<string, number>;
+    edgePressureDrops: Record<string, number>;
+    nodePressures: Record<string, number>;
+    nodeReturnTemps: Record<string, number>;
+    pumpPressurePa: number;
+  };
   buffer?: {
     layerTemps: number[];     // [bottom … top]
     topTemp: number;
@@ -157,10 +164,10 @@ export function runSimulation(
       radiators: radData,
       totalFlowM3h: hydraulics.totalFlowM3h,
       hydraulic: {
-        edgeFlows: hydraulics.edgeFlows,
-        edgePressureDrops: hydraulics.edgePressureDrops,
-        nodePressures: hydraulics.nodePressures,
-        nodeReturnTemps: hydraulics.nodeReturnTemps,
+        edgeFlows: Object.fromEntries(hydraulics.edgeFlows),
+        edgePressureDrops: Object.fromEntries(hydraulics.edgePressureDrops),
+        nodePressures: Object.fromEntries(hydraulics.nodePressures),
+        nodeReturnTemps: Object.fromEntries(hydraulics.nodeReturnTemps),
         pumpPressurePa: hydraulics.pumpPressurePa,
       },
       buffer: bufferSnap,
