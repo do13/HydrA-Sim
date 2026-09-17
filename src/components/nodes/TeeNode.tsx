@@ -14,13 +14,17 @@ export function TeeNode({ id, selected }: NodeProps<TeeNodeT>) {
       }`}
       style={{ width: 62, minHeight: 56, paddingTop: 6, paddingBottom: 6 }}
     >
-      <span className="font-bold text-xl text-gray-500 leading-none">T</span>
+      <span className="font-bold text-xs text-gray-600 leading-none tracking-wide">J</span>
+      <span className="text-gray-400 text-xs leading-none">unct.</span>
       {returnTemp !== undefined && (
         <span className="text-amber-600 text-xs leading-none mt-0.5">{returnTemp.toFixed(1)}°C</span>
       )}
       <Handle type="target" position={Position.Left} style={{ background: '#10b981', width: 10, height: 10 }} />
-      <Handle type="source" id="a" position={Position.Right} style={{ background: '#3b82f6', width: 10, height: 10 }} />
-      <Handle type="source" id="b" position={Position.Bottom} style={{ background: '#3b82f6', width: 10, height: 10 }} />
+      {/* Single source handle – React Flow allows multiple edges from one handle */}
+      <Handle type="source" id="out" position={Position.Right} style={{ background: '#3b82f6', width: 10, height: 10 }} />
+      {/* Legacy handles kept invisible so existing saved networks render correctly */}
+      <Handle type="source" id="a" position={Position.Right} style={{ opacity: 0, width: 0, height: 0, pointerEvents: 'none' }} />
+      <Handle type="source" id="b" position={Position.Bottom} style={{ opacity: 0, width: 0, height: 0, pointerEvents: 'none' }} />
     </div>
   );
 }

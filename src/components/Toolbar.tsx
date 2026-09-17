@@ -4,13 +4,14 @@ const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: 
   { kind: 'source', label: 'Wärmequelle', icon: '🔥', colorCls: 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100' },
   { kind: 'buffer-source', label: 'Pufferspeicher', icon: '🛢', colorCls: 'bg-cyan-50 border-cyan-300 text-cyan-700 hover:bg-cyan-100' },
   { kind: 'pump', label: 'Pumpe', icon: '⚙️', colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
-  { kind: 'tee', label: 'T-Stück', icon: 'T', colorCls: 'bg-gray-100 border-gray-300 text-gray-700 hover:bg-gray-200' },
+  { kind: 'tee', label: 'Junction', icon: '◇', colorCls: 'bg-gray-100 border-gray-300 text-gray-700 hover:bg-gray-200' },
   { kind: 'radiator', label: 'Heizkörper', icon: '▦', colorCls: 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100' },
 ];
 
 interface ToolbarProps {
   globalParams: GlobalParams;
   onUpdateGlobal: (partial: Partial<GlobalParams>) => void;
+  onComputeKvs: () => void;
 }
 
 function NumField({
@@ -36,7 +37,7 @@ function NumField({
   );
 }
 
-export function Toolbar({ globalParams, onUpdateGlobal }: ToolbarProps) {
+export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs }: ToolbarProps) {
   const onDragStart = (e: React.DragEvent, kind: HydraNodeKind) => {
     e.dataTransfer.setData('application/hydra-node', kind);
     e.dataTransfer.effectAllowed = 'move';
@@ -89,6 +90,39 @@ export function Toolbar({ globalParams, onUpdateGlobal }: ToolbarProps) {
           min={0} max={3600} step={30}
           unit="s"
         />
+      </div>
+
+      <div className="border-t border-gray-200 mt-1 pt-3 space-y-2.5">
+        <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">kVs Berechnung</h3>
+        <p className="text-xs text-gray-400 -mt-1">Grenzen für automatischen kVs-Abgleich</p>
+        <NumField
+          label="Max. Δp Heizfläche"
+          value={globalParams.kvsMaxDpRadiator}
+          onChange={v => onUpdateGlobal({ kvsMaxDpRadiator: v })}
+          min={500} max={100000} step={500}
+          unit="Pa"
+        />
+        <NumField
+          label="Max. Volumenstrom"
+          value={globalParams.kvsMaxFlowRadiator}
+          onChange={v => onUpdateGlobal({ kvsMaxFlowRadiator: v })}
+          min={0.01} max={5} step={0.05}
+          unit="m³/h"
+        />
+        <NumField
+          label="Min. Spreizung"
+          value={globalParams.kvsMinSpread}
+          onChange={v => onUpdateGlobal({ kvsMinSpread: v })}
+          min={1} max={30} step={0.5}
+          unit="K"
+        />
+        <button
+          onClick={onComputeKvs}
+          className="w-full bg-violet-600 hover:bg-violet-500 text-white font-semibold py-1.5 rounded-lg text-sm transition-colors"
+          title="kVs aller Heizkörper auf Auslegungspunkt setzen"
+        >
+          ⚙ kVs berechnen
+        </button>
       </div>
     </aside>
   );

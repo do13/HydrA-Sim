@@ -25,6 +25,7 @@ import { HydraulicsContext } from './context/HydraulicsContext';
 import { SimTimelineContext } from './context/SimTimelineContext';
 import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { runSimulation, type SimulationResult } from './engine/simulation';
+import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON } from './utils/export';
 
@@ -109,6 +110,9 @@ function FlowApp() {
     simDuration: 36000,
     timeStep: 60,
     valveActuatorTime: 600,
+    kvsMaxDpRadiator: 10000,
+    kvsMaxFlowRadiator: 0.5,
+    kvsMinSpread: 3,
   });
   const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
@@ -147,7 +151,13 @@ function FlowApp() {
       if (!net) { alert('Ungültige Netzwerk-Datei'); return; }
       setNodes(net.nodes as HydraNode[]);
       setEdges(net.edges as PipeEdgeData[]);
-      if (net.globalParams) setGlobalParams(net.globalParams);
+      if (net.globalParams) setGlobalParams(prev => ({
+          ...prev,
+          ...net.globalParams,
+          kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
+          kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
+          kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
+        }));
     };
     reader.readAsText(file);
     e.target.value = ''; // allow re-importing same file
@@ -212,6 +222,84 @@ function FlowApp() {
     [setEdges]
   );
 
+  const handleComputeKvs = useCallback(() => {
+    const radiatorNodes = nodes.filter(n => n.type === 'radiator');
+    if (radiatorNodes.length === 0) return;
+
+    const sourceNode = nodes.find(n => n.type === 'source');
+    const bufNode = nodes.find(n => n.type === 'buffer-source');
+    const supplyTemp = bufNode
+      ? (bufNode.data as BufferSourceData).bufferInitTemp
+      : ((sourceNode?.data as SourceData)?.supplyTemp ?? 70);
+
+    const radiatorTemps = new Map(
+      radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
+    );
+    const hydraulics = solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp });
+    if (hydraulics.error) { alert(`Hydraulik-Fehler: ${hydraulics.error}`); return; }
+
+    const { kvsMaxDpRadiator, kvsMaxFlowRadiator, kvsMinSpread } = globalParams;
+
+    // Find flow [m³/h] that produces a target heat output at given conditions (bisection)
+    const flowForHeat = (heatTarget: number, T_VL: number, T_room: number, P_nom: number): number => {
+      if (heatTarget <= 0) return 0;
+      let lo = 0, hi = 50;
+      for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (computeRadiatorHeat(mid, T_VL, T_room, P_nom).heatW < heatTarget) lo = mid; else hi = mid;
+        if (hi - lo < 1e-6) break;
+      }
+      return (lo + hi) / 2;
+    };
+
+    // Find max flow [m³/h] where spread (T_VL - T_RL) equals minSpread (bisection)
+    const flowForMinSpread = (minSpread: number, T_VL: number, T_room: number, P_nom: number): number => {
+      const spread = (flow: number) => T_VL - computeRadiatorHeat(flow, T_VL, T_room, P_nom).returnTemp;
+      if (spread(1e-4) <= minSpread) return 1e-4;
+      let lo = 1e-4, hi = 50;
+      for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (spread(mid) > minSpread) lo = mid; else hi = mid;
+        if (hi - lo < 1e-6) break;
+      }
+      return (lo + hi) / 2;
+    };
+
+    setNodes(ns => ns.map(n => {
+      if (n.type !== 'radiator') return n;
+      const d = n.data as RadiatorData;
+      const radFlow = hydraulics.radiatorFlows.find(r => r.nodeId === n.id);
+      const dpAvail = radFlow?.availablePressurePa ?? 0;
+      if (dpAvail <= 0) return n;
+
+      const Q_req = d.roomHeatLoss * Math.max(0, d.targetTemp - globalParams.outsideTemp);
+      if (Q_req <= 0) return n;
+
+      // Flow required at 50%-open valve to deliver Q_req at design steady state
+      const flow_req = flowForHeat(Q_req, supplyTemp, d.targetTemp, d.nominalPower);
+      const sqrtDp = Math.sqrt(dpAvail / 1e5); // sqrt(dp [bar])
+
+      // Nominal kVs: at pos=0.5, kVs = flow_req / (0.5 * sqrt(dp))
+      let kVs = flow_req / (0.5 * sqrtDp);
+
+      // Lower bound: kVs must be large enough so valve ΔP ≤ kvsMaxDpRadiator
+      const kVs_min = flow_req / (0.5 * Math.sqrt(kvsMaxDpRadiator / 1e5));
+
+      // Upper bound from max flow: at 100% open, flow ≤ kvsMaxFlowRadiator
+      const kVs_maxFlow = kvsMaxFlowRadiator / sqrtDp;
+
+      // Upper bound from min spread: at 100% open, spread ≥ kvsMinSpread
+      const flow_minSpread = flowForMinSpread(kvsMinSpread, supplyTemp, d.targetTemp, d.nominalPower);
+      const kVs_maxSpread = flow_minSpread / sqrtDp;
+
+      const kVs_max = Math.min(kVs_maxFlow, kVs_maxSpread);
+      kVs = Math.max(kVs_min, Math.min(kVs, kVs_max));
+      kVs = Math.round(kVs * 1000) / 1000; // round to 3 decimal places
+
+      return { ...n, data: { ...n.data, kVs } } as typeof n;
+    }));
+  }, [nodes, edges, globalParams, setNodes]);
+
   const handleRunSimulation = useCallback(() => {
     setSimRunning(true);
     // Defer to allow UI to update before blocking compute
@@ -222,6 +310,8 @@ function FlowApp() {
       } else {
         setSimResult(result);
         setSimTruncated(truncated);
+        // Auto-select first data point to show initial state correctly
+        setSelectedTimeIdx(0);
         // Also show hydraulic result from first step
         if (result.length > 0) {
           const radiatorTemps = new Map(
@@ -346,6 +436,7 @@ function FlowApp() {
           <Toolbar
             globalParams={globalParams}
             onUpdateGlobal={p => setGlobalParams(prev => ({ ...prev, ...p }))}
+            onComputeKvs={handleComputeKvs}
           />
 
           <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop}>
@@ -386,6 +477,12 @@ function FlowApp() {
             selectedEdge={selectedEdge}
             onUpdateNode={handleUpdateNode}
             onUpdateEdge={handleUpdateEdge}
+            supplyTemp={
+              nodes.find(n => n.type === 'buffer-source')
+                ? (nodes.find(n => n.type === 'buffer-source')!.data as BufferSourceData).bufferInitTemp
+                : ((nodes.find(n => n.type === 'source')?.data as SourceData)?.supplyTemp ?? 70)
+            }
+            outsideTemp={globalParams.outsideTemp}
           />
         </div>
 

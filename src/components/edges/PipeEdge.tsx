@@ -1,4 +1,4 @@
-import { getBezierPath, EdgeLabelRenderer, BaseEdge } from '@xyflow/react';
+import { getBezierPath, EdgeLabelRenderer, BaseEdge, useReactFlow } from '@xyflow/react';
 import type { EdgeProps } from '@xyflow/react';
 import type { PipeEdgeData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
@@ -17,6 +17,34 @@ export function PipeEdge({
   const hydraulics = useHydraulics();
   const computedFlow = hydraulics?.edgeFlows.get(id);
   const pressureDrop = hydraulics?.edgePressureDrops.get(id);
+  const { setEdges, getViewport } = useReactFlow();
+
+  const offsetX = data?.labelOffsetX ?? 0;
+  const offsetY = data?.labelOffsetY ?? 0;
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initX = offsetX;
+    const initY = offsetY;
+
+    const onMove = (me: MouseEvent) => {
+      const { zoom } = getViewport();
+      setEdges(es => es.map(edge =>
+        edge.id === id
+          ? { ...edge, data: { ...(edge.data ?? {}), labelOffsetX: initX + (me.clientX - startX) / zoom, labelOffsetY: initY + (me.clientY - startY) / zoom } }
+          : edge
+      ));
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  };
 
   return (
     <>
@@ -32,7 +60,11 @@ export function PipeEdge({
         <EdgeLabelRenderer>
           <div
             className="absolute pointer-events-auto bg-white border border-gray-200 rounded px-1.5 py-0.5 text-xs text-gray-600 shadow-sm select-none leading-tight"
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)` }}
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX + offsetX}px,${labelY + offsetY}px)`,
+              cursor: 'grab',
+            }}
+            onMouseDown={handleMouseDown}
           >
             <span>{data.length} m · DN{data.innerDiameter}</span>
             {computedFlow !== undefined && (

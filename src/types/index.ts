@@ -32,6 +32,8 @@ export type RadiatorData = Record<string, unknown> & {
 export type PipeData = Record<string, unknown> & {
   innerDiameter: number; // mm
   length: number; // m (single; doubled internally for supply+return)
+  labelOffsetX?: number; // flow-coordinate offset for draggable label
+  labelOffsetY?: number;
 };
 
 /** Parallel buffer storage + heat generator (replaces SourceNode in Phase 5) */
@@ -69,6 +71,10 @@ export interface GlobalParams {
   simDuration: number; // seconds
   timeStep: number; // seconds
   valveActuatorTime: number; // seconds for full valve travel (0 = instant)
+  // kVs auto-calculation constraints
+  kvsMaxDpRadiator: number; // Pa – max valve+pipe ΔP at design point (prevents too-small kVs)
+  kvsMaxFlowRadiator: number; // m³/h – max flow at 100% open (prevents too-large kVs)
+  kvsMinSpread: number; // K – min supply-return spread at 100% open (prevents too-large kVs)
 }
 
 let _idCounter = Date.now();
@@ -84,7 +90,7 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
         data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5 },
       };
     case 'tee':
-      return { id, type: 'tee' as const, position, data: { label: 'T-Stück' } };
+      return { id, type: 'tee' as const, position, data: { label: 'Junction' } };
     case 'radiator':
       return {
         id, type: 'radiator' as const, position,

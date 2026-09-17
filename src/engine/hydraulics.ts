@@ -40,20 +40,21 @@ export function thermostatPos(data: RadiatorData, roomTemp: number): number {
 // ── Tree model ────────────────────────────────────────────────────────────────
 
 interface LeafNode { kind: 'leaf'; nodeId: string; R_valve: number; }
-interface TeeTreeNode { kind: 'tee'; nodeId: string; branchA: Branch; branchB: Branch; }
+interface JunctionNode { kind: 'junction'; nodeId: string; branches: Branch[]; }
 interface Branch {
   edgeId: string;
   R_pipe: number;
   capWh: number; // water thermal mass [Wh/K]
-  downstream: LeafNode | TeeTreeNode;
+  downstream: LeafNode | JunctionNode;
 }
 
 function branchR(b: Branch): number { return b.R_pipe + nodeR(b.downstream); }
 
-function nodeR(n: LeafNode | TeeTreeNode): number {
+function nodeR(n: LeafNode | JunctionNode): number {
   if (n.kind === 'leaf') return n.R_valve;
-  const Ra = branchR(n.branchA), Rb = branchR(n.branchB);
-  const c = 1 / (1 / Math.sqrt(Ra) + 1 / Math.sqrt(Rb));
+  if (n.branches.length === 0) return 1e30; // dead end
+  // Parallel: 1/√R_total = Σ(1/√R_i)
+  const c = 1 / n.branches.reduce((sum, b) => sum + 1 / Math.sqrt(branchR(b)), 0);
   return c * c;
 }
 
@@ -64,7 +65,7 @@ function buildSubtree(
   temps: Map<string, number>,
   valvePos: Map<string, number> | undefined,
   visited: Set<string>
-): LeafNode | TeeTreeNode | null {
+): LeafNode | JunctionNode | null {
   if (visited.has(nodeId)) return null;
   visited.add(nodeId);
   const node = nodes.find(n => n.id === nodeId);
@@ -72,24 +73,22 @@ function buildSubtree(
 
   if (node.type === 'radiator') {
     const d = node.data as RadiatorData;
-    if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 }; // effectively closed
+    if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 };
     const roomTemp = temps.get(nodeId) ?? d.roomStartTemp;
     const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
     return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
   }
   if (node.type === 'tee') {
-    const eA = edges.find(e => e.source === nodeId && e.sourceHandle === 'a');
-    const eB = edges.find(e => e.source === nodeId && e.sourceHandle === 'b');
-    if (!eA || !eB) return null;
-    const dA = buildSubtree(eA.target, nodes, edges, temps, valvePos, visited);
-    const dB = buildSubtree(eB.target, nodes, edges, temps, valvePos, visited);
-    if (!dA || !dB) return null;
-    const pd = (e: PipeEdgeData) => e.data as PipeData;
-    return {
-      kind: 'tee', nodeId,
-      branchA: { edgeId: eA.id, R_pipe: pipeR(pd(eA)), capWh: pipeCapWh(pd(eA)), downstream: dA },
-      branchB: { edgeId: eB.id, R_pipe: pipeR(pd(eB)), capWh: pipeCapWh(pd(eB)), downstream: dB },
-    };
+    const outEdges = edges.filter(e => e.source === nodeId);
+    const branches: Branch[] = [];
+    for (const e of outEdges) {
+      const d = buildSubtree(e.target, nodes, edges, temps, valvePos, visited);
+      if (d) {
+        const pd = e.data as PipeData;
+        branches.push({ edgeId: e.id, R_pipe: pipeR(pd), capWh: pipeCapWh(pd), downstream: d });
+      }
+    }
+    return { kind: 'junction', nodeId, branches };
   }
   return null;
 }
@@ -141,7 +140,7 @@ function distribute(branch: Branch, availDp: number, s: SolveState, accCap: numb
 }
 
 function distributeNode(
-  node: LeafNode | TeeTreeNode,
+  node: LeafNode | JunctionNode,
   availDp: number,
   s: SolveState,
   accCap: number
@@ -170,8 +169,9 @@ function distributeNode(
     });
     return;
   }
-  distribute(node.branchA, availDp, s, accCap);
-  distribute(node.branchB, availDp, s, accCap);
+  for (const branch of node.branches) {
+    distribute(branch, availDp, s, accCap);
+  }
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -194,7 +194,7 @@ export function solveHydraulics(
     pumpOutEdge.target, nodes, edges, radiatorTemps,
     options?.valvePositions, new Set()
   );
-  if (!downstream) return empty('Unvollständiges Rohrnetz (T-Stück ohne beide Anschlüsse?)');
+  if (!downstream) return empty('Unvollständiges Rohrnetz (Junction ohne Abgänge?)');
 
   const mainPd = pumpOutEdge.data as PipeData;
   const R_main = pipeR(mainPd);
@@ -258,7 +258,7 @@ export function solveHydraulics(
 
 /** Backwards pass: flow-weighted mixing of return temperatures from leaves up to root. */
 function computeReturnTemps(
-  node: LeafNode | TeeTreeNode,
+  node: LeafNode | JunctionNode,
   radiatorFlows: RadiatorFlow[],
   edgeFlows: Map<string, number>,
   out: Map<string, number>
@@ -268,14 +268,13 @@ function computeReturnTemps(
     if (T != null) out.set(node.nodeId, T);
     return T;
   }
-  const T_a = computeReturnTemps(node.branchA.downstream, radiatorFlows, edgeFlows, out);
-  const T_b = computeReturnTemps(node.branchB.downstream, radiatorFlows, edgeFlows, out);
-  const Q_a = edgeFlows.get(node.branchA.edgeId) ?? 0;
-  const Q_b = edgeFlows.get(node.branchB.edgeId) ?? 0;
-  const Q_tot = Q_a + Q_b;
-  const T_mix = Q_tot > 1e-9
-    ? ((T_a ?? 0) * Q_a + (T_b ?? 0) * Q_b) / Q_tot
-    : (T_a ?? T_b);
+  let totalQ = 0, weightedSum = 0;
+  for (const branch of node.branches) {
+    const T = computeReturnTemps(branch.downstream, radiatorFlows, edgeFlows, out);
+    const Q = edgeFlows.get(branch.edgeId) ?? 0;
+    if (T != null) { weightedSum += T * Q; totalQ += Q; }
+  }
+  const T_mix = totalQ > 1e-9 ? weightedSum / totalQ : node.branches[0] ? computeReturnTemps(node.branches[0].downstream, radiatorFlows, edgeFlows, new Map()) : undefined;
   if (T_mix != null) out.set(node.nodeId, T_mix);
   return T_mix;
 }

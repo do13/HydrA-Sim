@@ -18,7 +18,7 @@ export interface HeatOutputResult {
   returnTemp: number;
 }
 
-/** Solve EN 442 heat output via damped fixed-point iteration for T_RL. */
+/** Solve EN 442 heat output. Bisection on T_RL guarantees convergence at all flow rates. */
 export function computeRadiatorHeat(
   flowM3h: number,
   supplyTemp: number,
@@ -26,32 +26,48 @@ export function computeRadiatorHeat(
   nominalPower: number
 ): HeatOutputResult {
   const Q_m3s = flowM3h / 3600;
-  const m_dot = Q_m3s * RHO; // kg/s
+  const m_dot = Q_m3s * RHO;
 
   if (m_dot < 1e-10 || supplyTemp <= roomTemp + 0.5) {
     return { heatW: 0, returnTemp: roomTemp };
   }
 
-  let T_RL = Math.max(roomTemp + 0.5, supplyTemp - 15); // initial guess
+  const m_dot_cp = m_dot * CP;
 
-  for (let i = 0; i < 30; i++) {
+  // f(T_RL) = Q_energy_balance − Q_EN442: >0 near T_room, <0 near T_VL
+  const f = (T_RL: number): number => {
     const dtl = dtLog(supplyTemp, T_RL, roomTemp);
-    if (dtl <= 0) return { heatW: 0, returnTemp: roomTemp };
+    const Q_EN = dtl > 0 ? nominalPower * Math.pow(dtl / DT_LOG_NORM, N_EXPONENT) : 0;
+    return m_dot_cp * (supplyTemp - T_RL) - Q_EN;
+  };
 
-    const Q_EN = nominalPower * Math.pow(dtl / DT_LOG_NORM, N_EXPONENT);
-    const T_RL_new = supplyTemp - Q_EN / (m_dot * CP);
+  const lo0 = roomTemp + 0.01;
+  const hi0 = supplyTemp - 0.001;
+  if (hi0 <= lo0) return { heatW: 0, returnTemp: roomTemp };
 
-    // Low-flow limit: water equilibrates with room; update T_RL before breaking
-    if (T_RL_new < roomTemp + 0.1) { T_RL = roomTemp + 0.1; break; }
-    if (Math.abs(T_RL_new - T_RL) < 0.005) { T_RL = T_RL_new; break; }
-    T_RL = 0.4 * T_RL + 0.6 * T_RL_new; // damped update
+  // Very low flow: EN 442 would require T_RL < T_room → energy-balance limit
+  if (f(lo0) <= 0) {
+    return { heatW: m_dot_cp * (supplyTemp - lo0), returnTemp: lo0 };
   }
 
-  T_RL = Math.max(roomTemp + 0.1, T_RL);
-  const dtl = dtLog(supplyTemp, T_RL, roomTemp);
-  const heatW_EN = Math.max(0, nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, N_EXPONENT));
-  // Energy balance: heat can never exceed what the flow actually carries (ṁ · cₚ · ΔT)
-  const heatW = Math.min(heatW_EN, m_dot * CP * (supplyTemp - T_RL));
+  // Very high flow: Q_EB exceeds EN 442 even near T_VL → heat bounded by EN 442 max
+  if (f(hi0) >= 0) {
+    const heatW = nominalPower * Math.pow((supplyTemp - roomTemp) / DT_LOG_NORM, N_EXPONENT);
+    return {
+      heatW: Math.max(0, heatW),
+      returnTemp: Math.max(lo0, supplyTemp - heatW / m_dot_cp),
+    };
+  }
 
+  let lo = lo0, hi = hi0;
+  for (let i = 0; i < 52; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) > 0) lo = mid; else hi = mid;
+    if (hi - lo < 0.005) break;
+  }
+
+  const T_RL = (lo + hi) / 2;
+  const dtl = dtLog(supplyTemp, T_RL, roomTemp);
+  const heatW = nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, N_EXPONENT);
   return { heatW: Math.max(0, heatW), returnTemp: T_RL };
 }

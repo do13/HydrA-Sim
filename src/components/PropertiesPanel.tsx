@@ -1,3 +1,7 @@
+import {
+  Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer,
+  ComposedChart,
+} from 'recharts';
 import type {
   HydraNode,
   PipeEdgeData,
@@ -7,12 +11,17 @@ import type {
   PipeData,
   BufferSourceData,
 } from '../types';
+import { useHydraulics } from '../context/HydraulicsContext';
+import { useTimeline } from '../context/SimTimelineContext';
+import { computeRadiatorHeat } from '../engine/thermodynamics';
 
 interface Props {
   selectedNode: HydraNode | null;
   selectedEdge: PipeEdgeData | null;
   onUpdateNode: (id: string, partial: Record<string, unknown>) => void;
   onUpdateEdge: (id: string, partial: Partial<PipeData>) => void;
+  supplyTemp: number;
+  outsideTemp: number;
 }
 
 // ── Shared form primitives ──────────────────────────────────────────────────
@@ -95,7 +104,49 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
   );
 }
 
-function RadiatorPanel({ data, onUpdate }: { data: RadiatorData; onUpdate: (p: Record<string, unknown>) => void }) {
+function RadiatorPanel({
+  nodeId, data, onUpdate, supplyTemp, outsideTemp,
+}: {
+  nodeId: string;
+  data: RadiatorData;
+  onUpdate: (p: Record<string, unknown>) => void;
+  supplyTemp: number;
+  outsideTemp: number;
+}) {
+  const hydraulics = useHydraulics();
+  const opPoint = hydraulics?.radiatorFlows.find(r => r.nodeId === nodeId);
+  const flowM3h_current = opPoint?.flowM3h;
+
+  // Get actual room temperature from simulation timeline (same as hydraulics engine uses)
+  const timeline = useTimeline();
+  const simRad = timeline.point?.radiators.find(r => r.nodeId === nodeId);
+  const roomTempActual = simRad?.roomTemp ?? data.roomStartTemp;
+
+  // Build Q(flow) and T_RL(flow) curve using actual room temperature
+  const T_room = roomTempActual;
+  const T_VL = supplyTemp;
+  const Q_req = data.roomHeatLoss * Math.max(0, data.targetTemp - outsideTemp);
+
+  const steps = 40;
+  const curveData = T_VL > T_room + 2 ? Array.from({ length: steps + 1 }, (_, i) => {
+    const flow = 0.01 + (0.5 * i) / steps; // 0.01 to 0.5 m³/h
+    const result = computeRadiatorHeat(flow, T_VL, T_room, data.nominalPower);
+    return {
+      flow: Math.round(flow * 100) / 100,
+      Q: Math.round(result.heatW),
+      T_RL: Math.round(result.returnTemp * 10) / 10,
+    };
+  }) : [];
+
+  // Calculate operating point consistently from the curve for current flow
+  let Q_current: number | undefined;
+  let T_RL_current: number | undefined;
+  if (flowM3h_current !== undefined && curveData.length > 0) {
+    const result = computeRadiatorHeat(flowM3h_current, T_VL, T_room, data.nominalPower);
+    Q_current = Math.round(result.heatW);
+    T_RL_current = Math.round(result.returnTemp * 10) / 10;
+  }
+
   return (
     <>
       <Section title="Heizkörper">
@@ -133,6 +184,67 @@ function RadiatorPanel({ data, onUpdate }: { data: RadiatorData; onUpdate: (p: R
           <NumInput value={data.roomHeatLoss} onChange={v => onUpdate({ roomHeatLoss: v })} min={1} max={1000} step={5} unit="W/K" />
         </Field>
       </Section>
+      {curveData.length > 0 && (
+        <Section title="Kennlinie (EN 442)">
+          <p className="text-xs text-gray-400 -mt-1 mb-1">Q & T_RL über Volumenstrom bei T_VL={T_VL.toFixed(0)} °C, T_Raum={T_room.toFixed(1)} °C</p>
+          <ResponsiveContainer width="100%" height={140}>
+            <ComposedChart data={curveData} margin={{ top: 4, right: 40, left: -20, bottom: 4 }}>
+              <CartesianGrid strokeDasharray="2 2" stroke="#e5e7eb" />
+              <XAxis 
+                dataKey="flow" 
+                tick={{ fontSize: 10, fill: '#6b7280' }} 
+                axisLine={{ stroke: '#d1d5db' }}
+                label={{ value: 'Volumenstrom (m³/h)', position: 'insideBottom', offset: -2, fontSize: 9 }} 
+              />
+              <YAxis 
+                yAxisId="left" 
+                tick={{ fontSize: 10, fill: '#6366f1' }} 
+                axisLine={{ stroke: '#6366f1' }}
+                label={{ value: 'Q (W)', angle: -90, position: 'insideLeft', fontSize: 9, fill: '#6366f1' }} 
+              />
+              <YAxis 
+                yAxisId="right" 
+                orientation="right" 
+                tick={{ fontSize: 10, fill: '#f97316' }} 
+                axisLine={{ stroke: '#f97316' }}
+                label={{ value: 'T_RL (°C)', angle: 90, position: 'insideRight', fontSize: 9, fill: '#f97316' }} 
+              />
+              <Tooltip
+                formatter={(v, name) => {
+                  if (name === 'Q') return [`${v ?? 0} W`, 'Wärmeleistung'];
+                  if (name === 'T_RL') return [`${v ?? 0} °C`, 'Rücklauf'];
+                  return [v, name];
+                }}
+                labelFormatter={v => `Flow: ${v} m³/h`}
+                contentStyle={{ fontSize: 11 }}
+              />
+              <Line yAxisId="left" type="monotone" dataKey="Q" stroke="#6366f1" strokeWidth={2} dot={false} />
+              <Line yAxisId="right" type="monotone" dataKey="T_RL" stroke="#f97316" strokeWidth={2} dot={false} />
+              {Q_req > 0 && (
+                <ReferenceLine yAxisId="left" y={Q_req} stroke="#f59e0b" strokeDasharray="4 2"
+                  label={{ value: `Q_req ${Q_req.toFixed(0)} W`, position: 'insideTopRight', fontSize: 9, fill: '#f59e0b' }} />
+              )}
+              {flowM3h_current !== undefined && (
+                <ReferenceLine x={flowM3h_current} stroke="#6b7280" strokeDasharray="4 4" strokeWidth={2}
+                  label={{ value: `${flowM3h_current.toFixed(3)} m³/h`, position: 'top', fontSize: 10, fill: '#1f2937', fontWeight: 'bold' }} />
+              )}
+              {Q_current !== undefined && (
+                <ReferenceLine yAxisId="left" y={Math.round(Q_current)} stroke="#6366f1" strokeDasharray="4 2" strokeWidth={1.5}
+                  label={{ value: `${Q_current.toFixed(0)} W`, position: 'insideBottomRight', fontSize: 9, fill: '#6366f1' }} />
+              )}
+              {T_RL_current !== undefined && (
+                <ReferenceLine yAxisId="right" y={Math.round(T_RL_current * 10) / 10} stroke="#f97316" strokeDasharray="4 2" strokeWidth={1.5}
+                  label={{ value: `${T_RL_current.toFixed(1)} °C`, position: 'insideRight', fontSize: 9, fill: '#f97316' }} />
+              )}
+            </ComposedChart>
+          </ResponsiveContainer>
+          {flowM3h_current !== undefined && Q_current !== undefined && T_RL_current !== undefined && (
+            <p className="text-xs text-center text-gray-500 -mt-1">
+              Betriebspunkt: Flow={flowM3h_current.toFixed(3)} m³/h · Q={Q_current.toFixed(0)} W · T_RL={T_RL_current.toFixed(1)} °C
+            </p>
+          )}
+        </Section>
+      )}
     </>
   );
 }
@@ -209,7 +321,7 @@ function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<P
 
 // ── Main panel ──────────────────────────────────────────────────────────────
 
-export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUpdateEdge }: Props) {
+export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUpdateEdge, supplyTemp, outsideTemp }: Props) {
   const isEmpty = !selectedNode && !selectedEdge;
 
   return (
@@ -236,12 +348,15 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         )}
         {selectedNode?.type === 'radiator' && (
           <RadiatorPanel
+            nodeId={selectedNode.id}
             data={selectedNode.data as RadiatorData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
+            supplyTemp={supplyTemp}
+            outsideTemp={outsideTemp}
           />
         )}
         {selectedNode?.type === 'tee' && (
-          <div className="mt-4 text-xs text-gray-400">T-Stück — keine einstellbaren Parameter.</div>
+          <div className="mt-4 text-xs text-gray-400">Junction — keine einstellbaren Parameter.</div>
         )}
         {selectedNode?.type === 'buffer-source' && (
           <BufferSourcePanel
