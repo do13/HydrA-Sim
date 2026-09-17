@@ -3,23 +3,30 @@ import type { Node, Edge, XYPosition } from '@xyflow/react';
 // Node data types — must extend Record<string, unknown> for React Flow
 export type SourceData = Record<string, unknown> & {
   label: string;
+  description?: string; // optional description shown in properties panel
   supplyTemp: number; // °C
 };
 
 export type PumpData = Record<string, unknown> & {
   label: string;
-  mode: 'constant-pressure' | 'constant-flow';
-  constantPressure: number; // Pa
-  constantFlow: number; // m³/h
+  description?: string; // optional description shown in properties panel
+  mode: 'constant-pressure' | 'constant-flow' | 'efficiency-curve';
+  constantPressure: number; // Pa (used in constant-pressure mode)
+  constantFlow: number; // m³/h (used in constant-flow mode)
+  // Efficiency curve mode (high-efficiency pump characteristic)
+  maxHead: number; // m (max. delivery head at Q=0, e.g. 6m)
+  maxPower: number; // W (max. electrical power, e.g. 40W)
 };
 
 export type TeeData = Record<string, unknown> & {
   label: string;
+  description?: string; // optional description shown in properties panel
   zetaValue?: number; // local resistance coefficient (dimensionless)
 };
 
 export type RadiatorData = Record<string, unknown> & {
   label: string;
+  description?: string; // optional description shown in properties panel
   nominalPower: number; // W at 75/65/20 °C
   kVs: number; // m³/h (fully open valve)
   targetTemp: number; // °C, 12–28
@@ -56,6 +63,7 @@ export type PipeData = Record<string, unknown> & {
 /** Parallel buffer storage + heat generator (replaces SourceNode in Phase 5) */
 export type BufferSourceData = Record<string, unknown> & {
   label: string;
+  description?: string; // optional description shown in properties panel
   // Generator
   generatorMode: 'constant' | 'on-off';
   generatorPower: number;    // W (constant output or max power in on-off mode)
@@ -105,7 +113,14 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
     case 'pump':
       return {
         id, type: 'pump' as const, position,
-        data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5 },
+        data: {
+          label: 'Pumpe',
+          mode: 'efficiency-curve',
+          constantPressure: 5000,
+          constantFlow: 0.5,
+          maxHead: 6, // m (e.g., high-efficiency pump: 6m at Q=0)
+          maxPower: 40, // W (e.g., high-efficiency pump: 40W max)
+        },
       };
     case 'tee':
       return { id, type: 'tee' as const, position, data: { label: 'Junction' } };

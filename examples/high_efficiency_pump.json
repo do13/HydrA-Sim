@@ -1,0 +1,123 @@
+{
+  "nodes": [
+    {
+      "id": "source-1",
+      "type": "source",
+      "position": { "x": 50, "y": 300 },
+      "data": {
+        "label": "Wärmequelle",
+        "supplyTemp": 70
+      }
+    },
+    {
+      "id": "pump-1",
+      "type": "pump",
+      "position": { "x": 250, "y": 300 },
+      "data": {
+        "label": "Hocheffizienz-Pumpe 40W/6m",
+        "mode": "efficiency-curve",
+        "constantPressure": 5000,
+        "constantFlow": 0.5,
+        "maxHead": 6,
+        "maxPower": 40
+      }
+    },
+    {
+      "id": "tee-1",
+      "type": "tee",
+      "position": { "x": 450, "y": 300 },
+      "data": {
+        "label": "Verteiler",
+        "zetaValue": 0.4
+      }
+    },
+    {
+      "id": "rad-1",
+      "type": "radiator",
+      "position": { "x": 450, "y": 100 },
+      "data": {
+        "label": "Heizkörper 1 (500W)",
+        "nominalPower": 500,
+        "kVs": 0.63,
+        "targetTemp": 21,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 100,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "rad-2",
+      "type": "radiator",
+      "position": { "x": 450, "y": 500 },
+      "data": {
+        "label": "Heizkörper 2 (500W)",
+        "nominalPower": 500,
+        "kVs": 0.63,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 14,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 100,
+        "externalHeatSourceIds": []
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-s-p",
+      "source": "source-1",
+      "target": "pump-1",
+      "data": {
+        "innerDiameter": 12,
+        "length": 1,
+        "zetaValue": 0
+      }
+    },
+    {
+      "id": "edge-p-t",
+      "source": "pump-1",
+      "target": "tee-1",
+      "data": {
+        "innerDiameter": 12,
+        "length": 3,
+        "zetaValue": 0.2
+      }
+    },
+    {
+      "id": "edge-t-r1",
+      "source": "tee-1",
+      "target": "rad-1",
+      "data": {
+        "innerDiameter": 10,
+        "length": 5,
+        "zetaValue": 0,
+        "labelOffsetX": 0,
+        "labelOffsetY": -15
+      }
+    },
+    {
+      "id": "edge-t-r2",
+      "source": "tee-1",
+      "target": "rad-2",
+      "data": {
+        "innerDiameter": 10,
+        "length": 5,
+        "zetaValue": 0,
+        "labelOffsetX": 0,
+        "labelOffsetY": 15
+      }
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": 0,
+    "simDuration": 3600,
+    "timeStep": 60,
+    "valveActuatorTime": 0,
+    "kvsMaxDpRadiator": 5000,
+    "kvsMaxFlowRadiator": 2,
+    "kvsMinSpread": 1,
+    "externalHeatSources": []
+  }
+}

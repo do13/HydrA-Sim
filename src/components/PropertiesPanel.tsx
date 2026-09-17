@@ -59,6 +59,38 @@ function NumInput({
   );
 }
 
+function TextInput({
+  value, onChange, placeholder,
+}: {
+  value: string; onChange: (v: string) => void; placeholder?: string;
+}) {
+  return (
+    <input
+      type="text"
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+    />
+  );
+}
+
+function TextareaInput({
+  value, onChange, placeholder,
+}: {
+  value: string; onChange: (v: string) => void; placeholder?: string;
+}) {
+  return (
+    <textarea
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      placeholder={placeholder}
+      className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 resize-none"
+      rows={3}
+    />
+  );
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mt-3">
@@ -74,37 +106,165 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function SourcePanel({ data, onUpdate }: { data: SourceData; onUpdate: (p: Record<string, unknown>) => void }) {
   return (
-    <Section title="Wärmequelle">
-      <Field label="Vorlauftemperatur">
-        <NumInput value={data.supplyTemp} onChange={v => onUpdate({ supplyTemp: v })} min={20} max={120} unit="°C" />
-      </Field>
-    </Section>
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput 
+            value={data.description || ''} 
+            onChange={v => onUpdate({ description: v || undefined })} 
+            placeholder="Optional: Beschreibung dieser Wärmequelle"
+          />
+        </Field>
+      </Section>
+      <Section title="Wärmequelle">
+        <Field label="Vorlauftemperatur">
+          <NumInput value={data.supplyTemp} onChange={v => onUpdate({ supplyTemp: v })} min={20} max={120} unit="°C" />
+        </Field>
+      </Section>
+    </>
   );
 }
 
 function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<string, unknown>) => void }) {
   return (
-    <Section title="Pumpe">
-      <Field label="Betriebsart">
-        <select
-          value={data.mode}
-          onChange={e => onUpdate({ mode: e.target.value })}
-          className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
-        >
-          <option value="constant-pressure">Konstanter Druck</option>
-          <option value="constant-flow">Konstanter Volumenstrom</option>
-        </select>
-      </Field>
-      {data.mode === 'constant-pressure' ? (
-        <Field label="Förderdruck">
-          <NumInput value={data.constantPressure} onChange={v => onUpdate({ constantPressure: v })} min={0} max={50000} step={100} unit="Pa" />
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
         </Field>
-      ) : (
-        <Field label="Volumenstrom">
-          <NumInput value={data.constantFlow} onChange={v => onUpdate({ constantFlow: v })} min={0.01} max={10} step={0.05} unit="m³/h" />
+        <Field label="Beschreibung">
+          <TextareaInput 
+            value={data.description || ''} 
+            onChange={v => onUpdate({ description: v || undefined })} 
+            placeholder="Optional: Beschreibung dieser Pumpe"
+          />
         </Field>
-      )}
-    </Section>
+      </Section>
+      <Section title="Pumpe">
+        <Field label="Betriebsart">
+          <select
+            value={data.mode}
+            onChange={e => onUpdate({ mode: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+          >
+            <option value="constant-pressure">Konstanter Druck</option>
+            <option value="constant-flow">Konstanter Volumenstrom</option>
+            <option value="efficiency-curve">Hocheffizienzkurve</option>
+          </select>
+        </Field>
+        {data.mode === 'constant-pressure' ? (
+          <Field label="Förderdruck">
+            <NumInput value={data.constantPressure} onChange={v => onUpdate({ constantPressure: v })} min={0} max={50000} step={100} unit="Pa" />
+          </Field>
+        ) : data.mode === 'constant-flow' ? (
+          <Field label="Volumenstrom">
+            <NumInput value={data.constantFlow} onChange={v => onUpdate({ constantFlow: v })} min={0.01} max={10} step={0.05} unit="m³/h" />
+          </Field>
+        ) : (
+          // efficiency-curve mode
+          <>
+            <Field label="Max. Förderhöhe">
+              <NumInput
+                value={data.maxHead ?? 6}
+                onChange={v => onUpdate({ maxHead: v })}
+                min={0.5}
+                max={20}
+                step={0.5}
+                unit="m"
+              />
+            </Field>
+            <Field label="Max. Leistung">
+              <NumInput
+                value={data.maxPower ?? 40}
+                onChange={v => onUpdate({ maxPower: v })}
+                min={1}
+                max={500}
+                step={5}
+                unit="W"
+              />
+            </Field>
+            <PumpCurveDiagram maxHead={data.maxHead ?? 6} maxPower={data.maxPower ?? 40} />
+          </>
+        )}
+      </Section>
+    </>
+  );
+}
+
+/**
+ * Simple pump characteristic curve diagram.
+ * Shows the operating range: head vs. flow, with power limit constraint.
+ */
+function PumpCurveDiagram({ maxHead, maxPower }: { maxHead: number; maxPower: number }) {
+  const p_max_Pa = maxHead * 10000;
+  const Q_rated_m3s = maxPower / p_max_Pa;
+  const Q_rated_m3h = Q_rated_m3s * 3600;
+
+  // Generate curve points
+  const points = [];
+  const maxQm3h = Q_rated_m3h * 2.5; // Show up to 2.5× rated flow
+
+  for (let q = 0; q <= maxQm3h; q += maxQm3h / 20) {
+    const Q_m3s = q / 3600;
+    // Quadratic curve
+    const quadraticHead = p_max_Pa * Math.max(0, 1 - Math.pow(Q_m3s / Q_rated_m3s, 2));
+    // Power limit
+    const powerLimitHead = q > 0.0001 ? (maxPower / Q_m3s) : p_max_Pa;
+    // Effective head (minimum)
+    const effectiveHead = Math.min(quadraticHead, powerLimitHead);
+    const effectiveHeadM = effectiveHead / 10000;
+
+    points.push({
+      flowM3h: parseFloat(q.toFixed(2)),
+      headM: parseFloat(effectiveHeadM.toFixed(2)),
+    });
+  }
+
+  return (
+    <div className="mt-3 p-2 bg-gray-50 rounded border border-gray-200">
+      <div className="text-xs font-semibold text-gray-600 mb-2">Pumpenkennlinie</div>
+      <ResponsiveContainer width="100%" height={150}>
+        <ComposedChart data={points} margin={{ top: 5, right: 20, left: 0, bottom: 30 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
+          <XAxis
+            dataKey="flowM3h"
+            label={{ value: 'Volumenstrom (m³/h)', offset: 0, position: 'bottom', fontSize: 11 }}
+            tick={{ fontSize: 10 }}
+          />
+          <YAxis
+            label={{ value: 'Förderhöhe (m)', angle: -90, position: 'insideLeft', fontSize: 11 }}
+            tick={{ fontSize: 10 }}
+          />
+          <Tooltip
+            formatter={(value: any) => (typeof value === 'number' ? value.toFixed(2) : '')}
+            labelFormatter={() => ''}
+            contentStyle={{ fontSize: 11, backgroundColor: '#fff9e6', border: '1px solid #ffd700' }}
+          />
+          <Line
+            type="monotone"
+            dataKey="headM"
+            stroke="#f59e0b"
+            dot={false}
+            strokeWidth={2}
+            name="Effektive Förderhöhe"
+          />
+          <ReferenceLine
+            x={Q_rated_m3h}
+            stroke="#9ca3af"
+            strokeDasharray="4 4"
+            label={{ value: `Q_rated\n${Q_rated_m3h.toFixed(2)} m³/h`, position: 'top', fontSize: 9, fill: '#666' }}
+          />
+        </ComposedChart>
+      </ResponsiveContainer>
+      <div className="text-xs text-gray-600 mt-2 space-y-0.5">
+        <div>Max. Förderhöhe bei Q=0: <span className="font-semibold">{maxHead} m</span></div>
+        <div>Max. Leistung: <span className="font-semibold">{maxPower} W</span></div>
+        <div>Bemessungspunkt: <span className="font-semibold">{Q_rated_m3h.toFixed(2)} m³/h</span> bei max. Leistung</div>
+      </div>
+    </div>
   );
 }
 
@@ -154,15 +314,19 @@ function RadiatorPanel({
 
   return (
     <>
-      <Section title="Heizkörper">
+      <Section title="Bezeichnung & Beschreibung">
         <Field label="Bezeichnung">
-          <input
-            type="text"
-            value={data.label}
-            onChange={e => onUpdate({ label: e.target.value })}
-            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput 
+            value={data.description || ''} 
+            onChange={v => onUpdate({ description: v || undefined })} 
+            placeholder="Optional: Beschreibung dieses Heizkörpers"
           />
         </Field>
+      </Section>
+      <Section title="Heizkörper">
         <Field label="Normleistung (75/65/20 °C)">
           <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
         </Field>
@@ -283,12 +447,19 @@ function RadiatorPanel({
 function BufferSourcePanel({ data, onUpdate }: { data: BufferSourceData; onUpdate: (p: Record<string, unknown>) => void }) {
   return (
     <>
-      <Section title="Pufferspeicher">
+      <Section title="Bezeichnung & Beschreibung">
         <Field label="Bezeichnung">
-          <input type="text" value={data.label}
-            onChange={e => onUpdate({ label: e.target.value })}
-            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-cyan-400" />
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
         </Field>
+        <Field label="Beschreibung">
+          <TextareaInput 
+            value={data.description || ''} 
+            onChange={v => onUpdate({ description: v || undefined })} 
+            placeholder="Optional: Beschreibung dieses Pufferspeichers"
+          />
+        </Field>
+      </Section>
+      <Section title="Pufferspeicher">
         <Field label="Speichervolumen">
           <NumInput value={data.bufferVolume} onChange={v => onUpdate({ bufferVolume: v })} min={50} max={5000} step={50} unit="L" />
         </Field>
@@ -372,13 +543,26 @@ function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<P
 function TeePanel({ data, onUpdate }: { data: TeeData; onUpdate: (p: Record<string, unknown>) => void }) {
   const currentZeta = data.zetaValue ?? 0;
   return (
-    <Section title="T-Stück / Junction">
-      <Field label="Zeta-Wert (ζ)">
-        <div className="flex items-center gap-1">
-          <NumInput value={currentZeta} onChange={v => onUpdate({ zetaValue: v })} min={0} max={100} step={0.1} />
-          <span className="text-xs text-gray-400 shrink-0 w-8 text-right">{currentZeta.toFixed(2)}</span>
-        </div>
-      </Field>
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput 
+            value={data.description || ''} 
+            onChange={v => onUpdate({ description: v || undefined })} 
+            placeholder="Optional: Beschreibung dieses T-Stücks"
+          />
+        </Field>
+      </Section>
+      <Section title="T-Stück / Junction">
+        <Field label="Zeta-Wert (ζ)">
+          <div className="flex items-center gap-1">
+            <NumInput value={currentZeta} onChange={v => onUpdate({ zetaValue: v })} min={0} max={100} step={0.1} />
+            <span className="text-xs text-gray-400 shrink-0 w-8 text-right">{currentZeta.toFixed(2)}</span>
+          </div>
+        </Field>
       <div className="flex flex-wrap gap-1 mt-1.5">
         {ZETA_ADDABLES.map(tpl => (
           <button
@@ -392,7 +576,8 @@ function TeePanel({ data, onUpdate }: { data: TeeData; onUpdate: (p: Record<stri
         ))}
       </div>
       <p className="text-xs text-gray-400 pt-2">Lokaler Widerstandsbeiwert für Druckabfall-Berechnung</p>
-    </Section>
+      </Section>
+    </>
   );
 }
 

@@ -11,7 +11,7 @@ export function SourceNode({ data, selected }: NodeProps<SourceNodeT>) {
       style={{ width: 148 }}
     >
       <div className="bg-blue-500 text-white text-xs font-bold px-2 py-1 rounded-t-xl text-center tracking-wide">
-        Wärmequelle
+        {data.label}
       </div>
       <div className="px-3 py-2 text-center">
         <div className="text-2xl mb-1">🔥</div>

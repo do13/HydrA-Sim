@@ -7,7 +7,80 @@ const WATER_DENSITY = 975; // kg/m³ at ~65 °C
 const LAMBDA = 0.03; // fixed Darcy friction factor (turbulent, smooth pipes)
 const RHO_CP = 975 * 4180; // J/(m³·K)
 
+// ── Pump characteristic curve ────────────────────────────────────────────────
+
+/**
+ * Calculate pump delivery head for efficiency-curve mode.
+ * Combines quadratic pump curve with power limit constraint.
+ *
+ * At Q=0: Δp = p_max (zero-flow head, max possible delivery)
+ * At higher Q: Δp follows quadratic curve Δp = p_max·(1-(Q/Q_rated)²)
+ * Power constraint: P_hydraulic = Δp·Q ≤ P_max → Δp ≤ P_max/Q
+ *
+ * Example: 40W pump with 6m max head
+ *   - p_max ≈ 60,000 Pa (6m ≈ 0.6 bar)
+ *   - Q_rated = P_max / p_max ≈ 0.00067 m³/s ≈ 2.4 l/min ≈ 0.144 m³/h
+ *   - At 1.5 m³/h (25× rated): power limit forces Δp ≈ 26,700 Pa ≈ 2.67 bar ≈ 2.7 m head
+ */
+function pumpCurveDeliveryHead(pumpData: PumpData, flowM3h: number): number {
+  if (pumpData.mode !== 'efficiency-curve') return 0;
+
+  const p_max_Pa = pumpData.maxHead * 10000; // 1 m water column ≈ 10,000 Pa
+  const Q_m3s = flowM3h / 3600; // convert m³/h to m³/s
+
+  // Rated flow at max power and max head: Q_rated = P_max / p_max
+  const Q_rated_m3s = pumpData.maxPower / p_max_Pa; // maxPower [W] = [Pa·m³/s]
+
+  // Quadratic pump curve (typical for centrifugal pumps):
+  // Δp = p_max · (1 - (Q / Q_rated)²)
+  // This curve naturally transitions from p_max at Q=0 to 0 at Q=Q_rated·√2
+  const quadraticHead = p_max_Pa * Math.max(0, 1 - Math.pow(Q_m3s / Q_rated_m3s, 2));
+
+  // Power limit constraint: P_hydr = Δp·Q ≤ P_max
+  // Rearranged: Δp ≤ P_max / Q
+  // Avoid division by zero for very small flows
+  const powerLimitHead = flowM3h > 0.0001 ? (pumpData.maxPower / Q_m3s) : p_max_Pa;
+
+  // The effective head is the minimum of both constraints
+  // (the pump can only deliver what the curve and power limit allow)
+  return Math.min(quadraticHead, powerLimitHead);
+}
+
+// ── Pump operating point solver ──────────────────────────────────────────────
+
+/**
+ * Solve operating point for efficiency-curve mode using fixpoint iteration.
+ * The pump curve Δp = f(Q) must intersect with the system curve Q = √(Δp/R).
+ *
+ * Iteration: Q_new = √(f(Q_old) / R_system)
+ * This converges to the equilibrium where pump and system match.
+ */
+function solvePumpOperatingPoint(pumpData: PumpData, R_system: number): { Q_m3s: number; pumpPressure: number } {
+  const p_max_Pa = pumpData.maxHead * 10000;
+  const Q_rated_m3s = pumpData.maxPower / p_max_Pa;
+
+  let Q = Q_rated_m3s; // initial guess [m³/s]
+
+  // Fixpoint iteration: Q_new = √(pumpCurveDeliveryHead(Q) / R_system)
+  for (let iter = 0; iter < 50; iter++) {
+    const p_available = pumpCurveDeliveryHead(pumpData, Q * 3600); // convert to m³/h
+    const Q_new = Math.sqrt(Math.max(0, p_available / R_system));
+
+    // Check convergence (relative tolerance)
+    if (Math.abs(Q_new - Q) < Math.max(1e-10, 1e-6 * Q)) {
+      return { Q_m3s: Q_new, pumpPressure: p_available };
+    }
+
+    Q = Q_new;
+  }
+
+  // Return best estimate after max iterations
+  const finalP = pumpCurveDeliveryHead(pumpData, Q * 3600);
+  return { Q_m3s: Q, pumpPressure: finalP };
+}
+
 // ── Resistance / capacity formulas ────────────────────────────────────────────
+
 
 function pipeR(data: PipeData): number {
   const L = data.length * 2; // supply + return
@@ -213,9 +286,14 @@ export function solveHydraulics(
   if (pumpData.mode === 'constant-pressure') {
     pumpPressure = pumpData.constantPressure;
     Q_total = Math.sqrt(Math.max(0, pumpPressure / R_system));
-  } else {
+  } else if (pumpData.mode === 'constant-flow') {
     Q_total = pumpData.constantFlow / 3600;
     pumpPressure = R_system * Q_total * Q_total;
+  } else {
+    // efficiency-curve mode: solve operating point with pump characteristic curve
+    const result = solvePumpOperatingPoint(pumpData, R_system);
+    Q_total = result.Q_m3s;
+    pumpPressure = result.pumpPressure;
   }
 
   const s: SolveState = {

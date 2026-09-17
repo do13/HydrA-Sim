@@ -55,7 +55,7 @@ const initialNodes: HydraNode[] = [
     id: 'pump-0',
     type: 'pump',
     position: { x: 270, y: 210 },
-    data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5 },
+    data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5, maxHead: 6, maxPower: 40 },
   },
   {
     id: 'tee-0',
