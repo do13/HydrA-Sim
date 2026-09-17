@@ -88,3 +88,96 @@ export function parseNetworkJSON(json: string): NetworkExport | null {
     return null;
   }
 }
+
+/**
+ * Encodes the complete application state to a Base64 URL-safe string.
+ * Uses compression via native browser API if available.
+ */
+export async function encodeStateToUrl(payload: NetworkExport): Promise<string> {
+  const json = JSON.stringify(payload);
+  const encoder = new TextEncoder();
+  const data = encoder.encode(json);
+
+  try {
+    // Try to compress using the browser's Compression API
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(data);
+        controller.close();
+      },
+    });
+
+    const compressedStream = stream.pipeThrough(new CompressionStream('gzip'));
+    const response = new Response(compressedStream);
+    const buffer = await response.arrayBuffer();
+    const uint8 = new Uint8Array(buffer);
+    const binary = String.fromCharCode.apply(null, Array.from(uint8) as number[]);
+    const base64 = btoa(binary);
+    return 'z:' + base64; // 'z:' prefix indicates gzip compression
+  } catch {
+    // Fallback: Just use Base64 without compression
+    const binary = String.fromCharCode.apply(null, Array.from(data) as number[]);
+    const base64 = btoa(binary);
+    return 'b:' + base64; // 'b:' prefix indicates plain Base64
+  }
+}
+
+/**
+ * Decodes a state string (from URL) back to NetworkExport.
+ * Handles both compressed (gzip) and plain Base64 formats.
+ */
+export async function decodeStateFromUrl(encoded: string): Promise<NetworkExport | null> {
+  try {
+    if (encoded.startsWith('z:')) {
+      // Compressed with gzip
+      const base64 = encoded.slice(2);
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+
+      const decompressedStream = stream.pipeThrough(new DecompressionStream('gzip'));
+      const response = new Response(decompressedStream);
+      const decompressed = await response.text();
+      const d = JSON.parse(decompressed) as NetworkExport;
+      if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) return null;
+      return d;
+    } else if (encoded.startsWith('b:')) {
+      // Plain Base64
+      const base64 = encoded.slice(2);
+      const json = atob(base64);
+      const d = JSON.parse(json) as NetworkExport;
+      if (!Array.isArray(d.nodes) || !Array.isArray(d.edges)) return null;
+      return d;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Generates a shareable URL with the current state encoded in the hash.
+ */
+export function getShareLink(encoded: string): string {
+  const baseUrl = window.location.origin + window.location.pathname;
+  return `${baseUrl}#state=${encodeURIComponent(encoded)}`;
+}
+
+/**
+ * Reads state from URL hash if present.
+ */
+export function getStateFromUrlHash(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash;
+  const match = hash.match(/[#&]state=([^&]*)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}

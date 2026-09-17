@@ -27,7 +27,7 @@ import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { runSimulation, type SimulationResult } from './engine/simulation';
 import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
-import { exportNetworkJSON, parseNetworkJSON } from './utils/export';
+import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
 
 import {
   createDefaultNode,
@@ -122,6 +122,26 @@ function FlowApp() {
   const [selectedTimeIdx, setSelectedTimeIdx] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Load state from URL hash on mount
+  useEffect(() => {
+    const encodedState = getStateFromUrlHash();
+    if (!encodedState) return;
+
+    decodeStateFromUrl(encodedState).then(net => {
+      if (!net) return;
+      setNodes(net.nodes as HydraNode[]);
+      setEdges(net.edges as PipeEdgeData[]);
+      if (net.globalParams) setGlobalParams(prev => ({
+        ...prev,
+        ...net.globalParams,
+        kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
+        kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
+        kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
+        externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
+      }));
+    });
+  }, []);
 
   const handleSolveHydraulics = useCallback(() => {
     const radiatorTemps = new Map(
@@ -327,6 +347,20 @@ function FlowApp() {
     }, 0);
   }, [nodes, edges, globalParams]);
 
+  const handleGenerateShareLink = useCallback(async () => {
+    const payload = { version: 1 as const, nodes, edges, globalParams };
+    try {
+      const encoded = await encodeStateToUrl(payload);
+      const shareLink = getShareLink(encoded);
+      // Copy to clipboard and show feedback
+      await navigator.clipboard.writeText(shareLink);
+      alert('Link in die Zwischenablage kopiert!');
+    } catch (err) {
+      console.error('Fehler beim Generieren des Share-Links:', err);
+      alert('Fehler beim Generieren des Share-Links');
+    }
+  }, [nodes, edges, globalParams]);
+
   // When a timeline point is selected, override HydraulicsContext so ALL nodes/edges
   // automatically see the hydraulic state at that simulation step.
   const effectiveHydraulics = useMemo((): HydraulicResult | null => {
@@ -439,6 +473,7 @@ function FlowApp() {
             globalParams={globalParams}
             onUpdateGlobal={p => setGlobalParams(prev => ({ ...prev, ...p }))}
             onComputeKvs={handleComputeKvs}
+            onGenerateShareLink={handleGenerateShareLink}
           />
 
           <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop}>

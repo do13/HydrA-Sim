@@ -14,6 +14,7 @@ interface ToolbarProps {
   globalParams: GlobalParams;
   onUpdateGlobal: (partial: Partial<GlobalParams>) => void;
   onComputeKvs: () => void;
+  onGenerateShareLink: () => void;
 }
 
 function NumField({
@@ -39,7 +40,7 @@ function NumField({
   );
 }
 
-export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs }: ToolbarProps) {
+export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerateShareLink }: ToolbarProps) {
   const [showHeatModal, setShowHeatModal] = useState(false);
 
   const onDragStart = (e: React.DragEvent, kind: HydraNodeKind) => {
@@ -141,6 +142,18 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs }: ToolbarP
         <p className="text-xs text-gray-500">
           {globalParams.externalHeatSources.length} Quelle{globalParams.externalHeatSources.length !== 1 ? 'n' : ''}
         </p>
+      </div>
+
+      <div className="border-t border-gray-200 mt-1 pt-3 space-y-2.5">
+        <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">Teilen</h3>
+        <button
+          onClick={onGenerateShareLink}
+          className="w-full bg-pink-600 hover:bg-pink-500 text-white font-semibold py-1.5 rounded-lg text-sm transition-colors"
+          title="Aktuellen Zustand als Link kopieren"
+        >
+          🔗 Link-Share
+        </button>
+        <p className="text-xs text-gray-500">Zustand in der URL speichern</p>
       </div>
 
       {showHeatModal && (
