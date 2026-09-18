@@ -1,6 +1,7 @@
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
-  Legend, ResponsiveContainer, ReferenceLine,
+  Legend, ResponsiveContainer, ReferenceLine, ComposedChart,
+  ReferenceArea,
 } from 'recharts';
 import type { SimulationResult } from '../engine/simulation';
 import { exportSimulationCSV } from '../utils/export';
@@ -48,7 +49,9 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
   if (result.length === 0) return null;
 
   const radiators = result[0].radiators.map(r => ({ nodeId: r.nodeId, label: r.label }));
+  const bypasses  = result[0].bypasses?.map(b => ({ nodeId: b.nodeId, label: b.label })) ?? [];
   const hasBuffer = result[0].buffer !== undefined;
+  const hasGenerator = hasBuffer && result.some(d => d.buffer?.generatorPowerW !== undefined);
 
   const step = Math.max(1, Math.floor(result.length / 400));
   const visible = result.filter((_, i) => i % step === 0 || i === result.length - 1);
@@ -65,6 +68,7 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
   const flowData = visible.map(d => ({
     t: +(d.time / 60).toFixed(1),
     ...Object.fromEntries(d.radiators.map(r => [r.nodeId, +r.flowM3h.toFixed(4)])),
+    ...Object.fromEntries((d.bypasses ?? []).map(b => [b.nodeId, +b.flowM3h.toFixed(4)])),
   }));
   const heatData = visible.map(d => ({
     t: +(d.time / 60).toFixed(1),
@@ -75,7 +79,21 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
     top: +(d.buffer!.topTemp.toFixed(1)),
     bot: +(d.buffer!.bottomTemp.toFixed(1)),
     gen: +(d.buffer!.generatorPowerW / 1000).toFixed(2),
+    pct: +(d.buffer!.generatorPowerPercent ?? 0).toFixed(1),
+    sensor: d.buffer!.sensorTemp != null ? +d.buffer!.sensorTemp.toFixed(1) : undefined,
+    locked: d.buffer!.lockoutActive ? 1 : 0,
   })) : [];
+
+  // Compute lockout reference areas (contiguous locked segments)
+  const lockoutAreas: { t1: number; t2: number }[] = [];
+  if (bufData.length > 0) {
+    let start: number | null = null;
+    for (const pt of bufData) {
+      if (pt.locked && start === null) start = pt.t;
+      if (!pt.locked && start !== null) { lockoutAreas.push({ t1: start, t2: pt.t }); start = null; }
+    }
+    if (start !== null) lockoutAreas.push({ t1: start, t2: bufData[bufData.length - 1].t });
+  }
 
   const selectedT = selectedTimeIdx !== null ? result[selectedTimeIdx].time / 60 : null;
 
@@ -138,9 +156,12 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
           refT={selectedT} onClick={handleClick} />
         <ChartPanel title="Rücklauftemp. (°C)" unit="°C" data={rlData} radiators={radiators}
           refT={selectedT} onClick={handleClick} borderLeft />
-        <ChartPanel title="Volumenstrom (m³/h)" unit="m³/h" data={flowData} radiators={radiators}
+        <ChartPanel title="Volumenstrom (m³/h)" unit="m³/h" data={flowData}
+          radiators={radiators} extraNodes={bypasses}
           refT={selectedT} onClick={handleClick} borderLeft />
-        {hasBuffer ? (
+        {hasGenerator ? (
+          <GeneratorChartPanel data={bufData} lockoutAreas={lockoutAreas} refT={selectedT} onClick={handleClick} borderLeft />
+        ) : hasBuffer ? (
           <BufferChartPanel data={bufData} refT={selectedT} onClick={handleClick} borderLeft />
         ) : (
           <ChartPanel title="Wärmeleistung (W)" unit="W" data={heatData} radiators={radiators}
@@ -152,12 +173,13 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
 }
 
 function ChartPanel({
-  title, unit, data, radiators, refT, onClick, borderLeft = false,
+  title, unit, data, radiators, extraNodes = [], refT, onClick, borderLeft = false,
 }: {
   title: string;
   unit: string;
   data: Record<string, number>[];
   radiators: { nodeId: string; label: string }[];
+  extraNodes?: { nodeId: string; label: string }[];
   refT: number | null;
   onClick: (data: unknown) => void;
   borderLeft?: boolean;
@@ -177,6 +199,11 @@ function ChartPanel({
           {radiators.map((r, i) => (
             <Line key={r.nodeId} type="monotone" dataKey={r.nodeId} name={r.label}
               stroke={PALETTE[i % PALETTE.length]} dot={false} strokeWidth={1.5} isAnimationActive={false} />
+          ))}
+          {extraNodes.map((b, i) => (
+            <Line key={b.nodeId} type="monotone" dataKey={b.nodeId} name={`↩ ${b.label}`}
+              stroke={PALETTE[(radiators.length + i) % PALETTE.length]}
+              dot={false} strokeWidth={1.5} strokeDasharray="5 3" isAnimationActive={false} />
           ))}
           {refT !== null && (
             <ReferenceLine x={refT} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="4 2" />
@@ -211,6 +238,44 @@ function BufferChartPanel({ data, refT, onClick, borderLeft }: {
             <ReferenceLine x={refT} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="4 2" />
           )}
         </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function GeneratorChartPanel({ data, lockoutAreas, refT, onClick, borderLeft }: {
+  data: { t: number; top: number; bot: number; pct: number; sensor?: number }[];
+  lockoutAreas: { t1: number; t2: number }[];
+  refT: number | null;
+  onClick: (data: unknown) => void;
+  borderLeft?: boolean;
+}) {
+  return (
+    <div className={`flex-1 flex flex-col px-1 pt-1 pb-5 overflow-hidden ${borderLeft ? 'border-l border-gray-100' : ''}`}>
+      <div className="text-xs text-gray-500 text-center mb-0.5 shrink-0">Wärmeerzeuger (% / °C)</div>
+      <ResponsiveContainer width="100%" height="100%">
+        <ComposedChart data={data} margin={{ top: 2, right: 20, left: -14, bottom: 0 }} onClick={onClick}
+          style={{ cursor: 'crosshair' }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+          <XAxis dataKey="t" tick={{ fontSize: 9 }} />
+          <YAxis yAxisId="left" tick={{ fontSize: 9 }} domain={[0, 100]} unit="%" />
+          <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 9 }} domain={['auto', 'auto']} unit="°C" />
+          <Tooltip />
+          <Legend iconSize={8} wrapperStyle={{ fontSize: 10, paddingTop: 2 }} />
+          {lockoutAreas.map((a, i) => (
+            <ReferenceArea key={i} yAxisId="left" x1={a.t1} x2={a.t2}
+              fill="#d1d5db" fillOpacity={0.5} label={{ value: '🔒', fontSize: 8 }} />
+          ))}
+          <Line yAxisId="left" type="monotone" dataKey="pct" name="Leistung %" stroke="#f97316"
+            dot={false} strokeWidth={1.5} isAnimationActive={false} />
+          <Line yAxisId="right" type="monotone" dataKey="top" name="Puffer oben °C" stroke="#ef4444"
+            dot={false} strokeWidth={1} strokeDasharray="3 1" isAnimationActive={false} />
+          <Line yAxisId="right" type="monotone" dataKey="sensor" name="Sensor °C" stroke="#8b5cf6"
+            dot={false} strokeWidth={1} isAnimationActive={false} />
+          {refT !== null && (
+            <ReferenceLine yAxisId="left" x={refT} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="4 2" />
+          )}
+        </ComposedChart>
       </ResponsiveContainer>
     </div>
   );

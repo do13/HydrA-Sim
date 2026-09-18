@@ -3,11 +3,14 @@ import { ExternalHeatModal } from './ExternalHeatModal';
 import type { GlobalParams, HydraNodeKind } from '../types';
 
 const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: string }[] = [
-  { kind: 'source', label: 'Wärmequelle', icon: '🔥', colorCls: 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100' },
-  { kind: 'buffer-source', label: 'Pufferspeicher', icon: '🛢', colorCls: 'bg-cyan-50 border-cyan-300 text-cyan-700 hover:bg-cyan-100' },
-  { kind: 'pump', label: 'Pumpe', icon: '⚙️', colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
-  { kind: 'tee', label: 'Junction', icon: '◇', colorCls: 'bg-gray-100 border-gray-300 text-gray-700 hover:bg-gray-200' },
-  { kind: 'radiator', label: 'Heizkörper', icon: '▦', colorCls: 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100' },
+  { kind: 'source',         label: 'Wärmequelle',     icon: '🔥', colorCls: 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100' },
+  { kind: 'heat-generator', label: 'Wärmeerzeuger',   icon: '🔥', colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
+  { kind: 'buffer',         label: 'Pufferspeicher',  icon: '🛢',  colorCls: 'bg-cyan-50 border-cyan-300 text-cyan-700 hover:bg-cyan-100' },
+  { kind: 'buffer-source',  label: 'Puffer (Legacy)', icon: '🛢',  colorCls: 'bg-gray-100 border-gray-300 text-gray-500 hover:bg-gray-200' },
+  { kind: 'pump',           label: 'Pumpe',            icon: '⚙️', colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
+  { kind: 'tee',            label: 'Junction',         icon: '◇',  colorCls: 'bg-gray-100 border-gray-300 text-gray-700 hover:bg-gray-200' },
+  { kind: 'radiator',       label: 'Heizkörper',       icon: '▦',  colorCls: 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100' },
+  { kind: 'flow-bypass',    label: 'Überströmventil',  icon: '↩',  colorCls: 'bg-teal-50 border-teal-300 text-teal-700 hover:bg-teal-100' },
 ];
 
 interface ToolbarProps {
@@ -72,6 +75,13 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
           value={globalParams.outsideTemp}
           onChange={v => onUpdateGlobal({ outsideTemp: v })}
           min={-30} max={30}
+          unit="°C"
+        />
+        <NumField
+          label="Auslegungstemperatur VL"
+          value={globalParams.designSupplyTemp ?? 70}
+          onChange={v => onUpdateGlobal({ designSupplyTemp: v })}
+          min={20} max={100} step={1}
           unit="°C"
         />
         <NumField

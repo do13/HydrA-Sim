@@ -1,0 +1,323 @@
+import { describe, it, expect } from 'vitest';
+import { solveHydraulics, pumpPhysicalMaxHead, solvePropPressureOperatingPoint } from '../engine/hydraulics';
+import type { HydraNode, PipeEdgeData } from '../types';
+import { createDefaultNode } from '../types';
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+function makeSimpleCircuit(pumpOverrides: Record<string, unknown> = {}) {
+  const source = createDefaultNode('source', { x: 0, y: 0 });
+  source.id = 'src';
+
+  const pump = createDefaultNode('pump', { x: 100, y: 0 });
+  pump.id = 'pump';
+  Object.assign(pump.data, pumpOverrides);
+
+  const rad = createDefaultNode('radiator', { x: 300, y: 0 });
+  rad.id = 'rad';
+  (rad.data as any).kVs = 0.4;
+  (rad.data as any).nominalPower = 1500;
+  (rad.data as any).roomStartTemp = 20;
+
+  const edges: PipeEdgeData[] = [
+    { id: 'e1', source: 'src', target: 'pump', type: 'pipe', data: { innerDiameter: 15, length: 2 } } as any,
+    { id: 'e2', source: 'pump', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } } as any,
+  ];
+
+  return { nodes: [source, pump, rad] as HydraNode[], edges };
+}
+
+function makeTwoRadiatorCircuit() {
+  const source = createDefaultNode('source', { x: 0, y: 0 });
+  source.id = 'src';
+  const pump = createDefaultNode('pump', { x: 100, y: 0 });
+  pump.id = 'pump';
+  (pump.data as any).mode = 'constant-pressure';
+  (pump.data as any).constantPressure = 10000;
+
+  const tee = createDefaultNode('tee', { x: 200, y: 0 });
+  tee.id = 'tee';
+
+  const rad1 = createDefaultNode('radiator', { x: 350, y: -50 });
+  rad1.id = 'rad1';
+  (rad1.data as any).kVs = 0.4;
+
+  const rad2 = createDefaultNode('radiator', { x: 350, y: 50 });
+  rad2.id = 'rad2';
+  (rad2.data as any).kVs = 0.4;
+
+  const edges: PipeEdgeData[] = [
+    { id: 'e1', source: 'src', target: 'pump', type: 'pipe', data: { innerDiameter: 20, length: 1 } } as any,
+    { id: 'e2', source: 'pump', target: 'tee', type: 'pipe', data: { innerDiameter: 20, length: 3 } } as any,
+    { id: 'e3', source: 'tee', target: 'rad1', type: 'pipe', data: { innerDiameter: 15, length: 4 } } as any,
+    { id: 'e4', source: 'tee', target: 'rad2', type: 'pipe', data: { innerDiameter: 15, length: 4 } } as any,
+  ];
+
+  return { nodes: [source, pump, tee, rad1, rad2] as HydraNode[], edges };
+}
+
+// ── pumpPhysicalMaxHead ───────────────────────────────────────────────────────
+
+describe('pumpPhysicalMaxHead', () => {
+  it('returns maxHead at zero flow', () => {
+    const p = pumpPhysicalMaxHead(6, 40, 0);
+    expect(p).toBeCloseTo(60000, -2); // 6m ≈ 60,000 Pa
+  });
+
+  it('drops with quadratic curve as flow increases', () => {
+    const p0 = pumpPhysicalMaxHead(6, 40, 0);
+    const p1 = pumpPhysicalMaxHead(6, 40, 0.1);
+    const p2 = pumpPhysicalMaxHead(6, 40, 0.14);
+    expect(p1).toBeLessThan(p0);
+    expect(p2).toBeLessThan(p1);
+  });
+
+  it('applies power limit at high flow (P ≤ maxPower)', () => {
+    // At very high flow the power limit (P_max/Q) kicks in
+    const flowM3h = 0.5; // well above rated flow for 40W/6m pump
+    const p = pumpPhysicalMaxHead(6, 40, flowM3h);
+    const hydraulicPower = p * (flowM3h / 3600);
+    expect(hydraulicPower).toBeLessThanOrEqual(41); // ≤ 40W + tiny tolerance
+  });
+});
+
+// ── Proportionaldruck ─────────────────────────────────────────────────────────
+
+describe('Proportionaldruck (proportional-pressure mode)', () => {
+  it('pressure is between p_max/2 and p_max for all system resistances', () => {
+    const maxHead_Pa = 60000;
+    const Q_design = 0.5 / 3600;
+    for (const R of [1e6, 1e8, 1e10, 1e12]) {
+      const { pumpPressure } = solvePropPressureOperatingPoint(maxHead_Pa, Q_design, R);
+      expect(pumpPressure).toBeGreaterThanOrEqual(maxHead_Pa * 0.5 - 1);
+      expect(pumpPressure).toBeLessThanOrEqual(maxHead_Pa + 1);
+    }
+  });
+
+  it('delivers full max head at design flow', () => {
+    // R_system chosen so that Q = Q_design → pressure = maxHead
+    const Q_design = 0.5 / 3600;
+    const maxHead_Pa = 60000;
+    // System must be: Q_design = √(maxHead_Pa / R) → R = maxHead_Pa / Q_design²
+    const R_system = maxHead_Pa / (Q_design * Q_design);
+    const { Q_m3s, pumpPressure } = solvePropPressureOperatingPoint(maxHead_Pa, Q_design, R_system);
+    expect(Q_m3s).toBeCloseTo(Q_design, 6);
+    expect(pumpPressure).toBeCloseTo(maxHead_Pa, -2);
+  });
+
+  it('is integrated in solveHydraulics for pump node', () => {
+    const { nodes, edges } = makeSimpleCircuit({
+      mode: 'proportional-pressure',
+      maxHead: 4,    // 40 kPa max head
+      maxPower: 200,
+      constantFlow: 0.6, // design flow
+    });
+    const result = solveHydraulics(nodes, edges, new Map(), { supplyTemp: 60 });
+    expect(result.error).toBeUndefined();
+    expect(result.totalFlowM3h).toBeGreaterThan(0);
+    // Pressure must be between p_max/2 and p_max
+    expect(result.pumpPressurePa).toBeGreaterThanOrEqual(18000); // > 40kPa/2 - margin
+    expect(result.pumpPressurePa).toBeLessThanOrEqual(42000);
+  });
+});
+
+// ── Envelope (applyCurveLimit) ────────────────────────────────────────────────
+
+describe('Pump curve envelope (applyCurveLimit)', () => {
+  it('constant-pressure mode without envelope: delivers full set pressure', () => {
+    const { nodes, edges } = makeSimpleCircuit({
+      mode: 'constant-pressure',
+      constantPressure: 5000,
+      maxHead: 6,
+      maxPower: 40,
+      applyCurveLimit: false,
+    });
+    const result = solveHydraulics(nodes, edges, new Map(), { supplyTemp: 60 });
+    expect(result.pumpPressurePa).toBeCloseTo(5000, 0);
+  });
+
+  it('constant-pressure mode with envelope: limited when curve cannot provide set pressure', () => {
+    // Set a very high desired pressure (100 kPa) but pump can only do 60 kPa max
+    const { nodes, edges } = makeSimpleCircuit({
+      mode: 'constant-pressure',
+      constantPressure: 100000, // 100 kPa (unreachable for 6m/40W pump)
+      maxHead: 6,
+      maxPower: 40,
+      applyCurveLimit: true,
+    });
+    const result = solveHydraulics(nodes, edges, new Map(), { supplyTemp: 60 });
+    expect(result.pumpPressurePa).toBeLessThan(65000); // capped by 6m curve
+  });
+
+  it('envelope does not limit when within curve', () => {
+    // Low desired pressure (2 kPa) is well within the 6m/40W pump's capability
+    const { nodes, edges } = makeSimpleCircuit({
+      mode: 'constant-pressure',
+      constantPressure: 2000,
+      maxHead: 6,
+      maxPower: 40,
+      applyCurveLimit: true,
+    });
+    const result = solveHydraulics(nodes, edges, new Map(), { supplyTemp: 60 });
+    expect(result.pumpPressurePa).toBeCloseTo(2000, -1);
+  });
+});
+
+// ── NaN bug: bypass valve in circuit ─────────────────────────────────────────
+
+describe('Bypass valve in hydraulic circuit – no NaN', () => {
+  it('bypass at position 0 has negligible flow and no NaN', () => {
+    const source = createDefaultNode('source', { x: 0, y: 0 });
+    source.id = 'src';
+    const pump = createDefaultNode('pump', { x: 100, y: 0 });
+    pump.id = 'pump';
+    (pump.data as any).mode = 'constant-pressure';
+    (pump.data as any).constantPressure = 10000;
+
+    const tee = createDefaultNode('tee', { x: 200, y: 0 });
+    tee.id = 'tee';
+
+    const rad = createDefaultNode('radiator', { x: 350, y: -50 });
+    rad.id = 'rad';
+    (rad.data as any).kVs = 0.4;
+
+    const bypass = createDefaultNode('flow-bypass', { x: 350, y: 50 });
+    bypass.id = 'bypass';
+    (bypass.data as any).minFlow = 0.3;
+    (bypass.data as any).kVs = 1.0;
+    (bypass.data as any).proportionalBand = 0.1;
+
+    const edges: PipeEdgeData[] = [
+      { id: 'e1', source: 'src', target: 'pump', type: 'pipe', data: { innerDiameter: 20, length: 1 } } as any,
+      { id: 'e2', source: 'pump', target: 'tee', type: 'pipe', data: { innerDiameter: 20, length: 3 } } as any,
+      { id: 'e3', source: 'tee', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 4 } } as any,
+      { id: 'e4', source: 'tee', target: 'bypass', type: 'pipe', data: { innerDiameter: 15, length: 1 } } as any,
+    ];
+
+    const nodes = [source, pump, tee, rad, bypass] as HydraNode[];
+    const valvePositions = new Map([['bypass', 0]]); // fully closed
+
+    const result = solveHydraulics(nodes, edges, new Map([['rad', 20]]), {
+      supplyTemp: 60,
+      valvePositions,
+    });
+
+    expect(result.error).toBeUndefined();
+    // No NaN anywhere
+    result.radiatorFlows.forEach(f => {
+      expect(isNaN(f.flowM3h)).toBe(false);
+      expect(isNaN(f.returnTemp ?? 0)).toBe(false);
+    });
+    expect(isNaN(result.totalFlowM3h)).toBe(false);
+    expect(isNaN(result.pumpPressurePa)).toBe(false);
+
+    // Closed bypass gets negligible flow
+    const bypassFlow = result.radiatorFlows.find(f => f.nodeId === 'bypass');
+    expect(bypassFlow?.flowM3h ?? 0).toBeLessThan(0.001);
+  });
+
+  it('open bypass increases total circuit flow', () => {
+    const source = createDefaultNode('source', { x: 0, y: 0 });
+    source.id = 'src';
+    const pump = createDefaultNode('pump', { x: 100, y: 0 });
+    pump.id = 'pump';
+    (pump.data as any).mode = 'constant-pressure';
+    (pump.data as any).constantPressure = 10000;
+    const tee = createDefaultNode('tee', { x: 200, y: 0 });
+    tee.id = 'tee';
+    const rad = createDefaultNode('radiator', { x: 350, y: -50 });
+    rad.id = 'rad';
+    (rad.data as any).kVs = 0.4;
+    const bypass = createDefaultNode('flow-bypass', { x: 350, y: 50 });
+    bypass.id = 'bypass';
+    (bypass.data as any).kVs = 1.0;
+    const edges: PipeEdgeData[] = [
+      { id: 'e1', source: 'src', target: 'pump', type: 'pipe', data: { innerDiameter: 20, length: 1 } } as any,
+      { id: 'e2', source: 'pump', target: 'tee', type: 'pipe', data: { innerDiameter: 20, length: 3 } } as any,
+      { id: 'e3', source: 'tee', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 4 } } as any,
+      { id: 'e4', source: 'tee', target: 'bypass', type: 'pipe', data: { innerDiameter: 15, length: 1 } } as any,
+    ];
+    const nodes = [source, pump, tee, rad, bypass] as HydraNode[];
+
+    const closedResult = solveHydraulics(nodes, edges, new Map([['rad', 20]]), {
+      supplyTemp: 60, valvePositions: new Map([['bypass', 0]]),
+    });
+    const openResult = solveHydraulics(nodes, edges, new Map([['rad', 20]]), {
+      supplyTemp: 60, valvePositions: new Map([['bypass', 1]]),
+    });
+
+    expect(openResult.totalFlowM3h).toBeGreaterThan(closedResult.totalFlowM3h);
+  });
+
+  it('closing a radiator valve does not affect bypass valve return temp (no NaN)', () => {
+    const { nodes, edges } = makeTwoRadiatorCircuit();
+    // Close first radiator valve fully
+    const valvePositions = new Map([
+      ['rad1', 0],  // fully closed
+      ['rad2', 1],  // fully open
+    ]);
+    const result = solveHydraulics(nodes, edges, new Map([['rad1', 20], ['rad2', 20]]), {
+      supplyTemp: 60,
+      valvePositions,
+    });
+    result.radiatorFlows.forEach(f => {
+      expect(isNaN(f.flowM3h)).toBe(false);
+      expect(isNaN(f.returnTemp ?? 0)).toBe(false);
+    });
+    // Closed rad1 should have near-zero flow; rad2 should have substantial flow
+    const f1 = result.radiatorFlows.find(f => f.nodeId === 'rad1');
+    const f2 = result.radiatorFlows.find(f => f.nodeId === 'rad2');
+    expect(f1?.flowM3h ?? 1).toBeLessThan(0.001);
+    expect(f2?.flowM3h ?? 0).toBeGreaterThan(0.1);
+  });
+});
+
+// ── Heat-generator as pump ────────────────────────────────────────────────────
+
+describe('Heat-generator as circuit pump (no separate pump node)', () => {
+  it('drives circuit using pumpConstantFlow', () => {
+    const gen = createDefaultNode('heat-generator', { x: 0, y: 0 });
+    gen.id = 'gen';
+    (gen.data as any).pumpMode = 'constant';
+    (gen.data as any).pumpConstantFlow = 0.5;
+
+    const rad = createDefaultNode('radiator', { x: 200, y: 0 });
+    rad.id = 'rad';
+    (rad.data as any).kVs = 0.5;
+
+    const edges: PipeEdgeData[] = [
+      { id: 'e1', source: 'gen', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } } as any,
+    ];
+
+    const result = solveHydraulics([gen, rad] as HydraNode[], edges, new Map([['rad', 20]]), {
+      supplyTemp: 60,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.totalFlowM3h).toBeCloseTo(0.5, 2);
+  });
+
+  it('proportional-pressure mode adjusts flow based on system resistance', () => {
+    const gen = createDefaultNode('heat-generator', { x: 0, y: 0 });
+    gen.id = 'gen';
+    (gen.data as any).pumpMode = 'proportional-pressure';
+    (gen.data as any).pumpMaxHead = 3;    // 30 kPa
+    (gen.data as any).pumpMaxFlow = 0.8;  // design flow
+
+    const rad = createDefaultNode('radiator', { x: 200, y: 0 });
+    rad.id = 'rad';
+    (rad.data as any).kVs = 0.5;
+
+    const edges: PipeEdgeData[] = [
+      { id: 'e1', source: 'gen', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } } as any,
+    ];
+
+    const result = solveHydraulics([gen, rad] as HydraNode[], edges, new Map([['rad', 20]]), {
+      supplyTemp: 60,
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.totalFlowM3h).toBeGreaterThan(0);
+    // Pressure between half-max and max
+    expect(result.pumpPressurePa).toBeGreaterThan(10000);
+    expect(result.pumpPressurePa).toBeLessThanOrEqual(32000);
+  });
+});

@@ -10,8 +10,13 @@ import type {
   RadiatorData,
   PipeData,
   BufferSourceData,
+  BufferData,
+  HeatGeneratorData,
+  FlowBypassData,
   GlobalParams,
   TeeData,
+  GeneratorSensor,
+  LockoutPeriod,
 } from '../types';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
@@ -26,6 +31,7 @@ interface Props {
   supplyTemp: number;
   outsideTemp: number;
   globalParams: GlobalParams;
+  allNodes?: HydraNode[];
 }
 
 // ── Shared form primitives ──────────────────────────────────────────────────
@@ -129,6 +135,9 @@ function SourcePanel({ data, onUpdate }: { data: SourceData; onUpdate: (p: Recor
 }
 
 function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<string, unknown>) => void }) {
+  const showCurveParams = data.mode === 'efficiency-curve'
+    || data.mode === 'proportional-pressure'
+    || data.applyCurveLimit;
   return (
     <>
       <Section title="Bezeichnung & Beschreibung">
@@ -136,58 +145,49 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
           <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
         </Field>
         <Field label="Beschreibung">
-          <TextareaInput 
-            value={data.description || ''} 
-            onChange={v => onUpdate({ description: v || undefined })} 
+          <TextareaInput
+            value={data.description || ''}
+            onChange={v => onUpdate({ description: v || undefined })}
             placeholder="Optional: Beschreibung dieser Pumpe"
           />
         </Field>
       </Section>
       <Section title="Pumpe">
         <Field label="Betriebsart">
-          <select
-            value={data.mode}
-            onChange={e => onUpdate({ mode: e.target.value })}
-            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
-          >
-            <option value="constant-pressure">Konstanter Druck</option>
+          <select value={data.mode} onChange={e => onUpdate({ mode: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
+            <option value="constant-pressure">Konstantdruck</option>
+            <option value="proportional-pressure">Proportionaldruck</option>
             <option value="constant-flow">Konstanter Volumenstrom</option>
-            <option value="efficiency-curve">Hocheffizienzkurve</option>
+            <option value="efficiency-curve">Pumpenkennlinie (direkt)</option>
           </select>
         </Field>
-        {data.mode === 'constant-pressure' ? (
+        {data.mode === 'constant-pressure' && (
           <Field label="Förderdruck">
-            <NumInput value={data.constantPressure} onChange={v => onUpdate({ constantPressure: v })} min={0} max={50000} step={100} unit="Pa" />
+            <NumInput value={data.constantPressure} onChange={v => onUpdate({ constantPressure: v })} min={0} max={200000} step={500} unit="Pa" />
           </Field>
-        ) : data.mode === 'constant-flow' ? (
-          <Field label="Volumenstrom">
+        )}
+        {(data.mode === 'constant-flow' || data.mode === 'proportional-pressure') && (
+          <Field label={data.mode === 'proportional-pressure' ? 'Auslegungsvolumenstrom' : 'Volumenstrom'}>
             <NumInput value={data.constantFlow} onChange={v => onUpdate({ constantFlow: v })} min={0.01} max={10} step={0.05} unit="m³/h" />
           </Field>
-        ) : (
-          // efficiency-curve mode
-          <>
-            <Field label="Max. Förderhöhe">
-              <NumInput
-                value={data.maxHead ?? 6}
-                onChange={v => onUpdate({ maxHead: v })}
-                min={0.5}
-                max={20}
-                step={0.5}
-                unit="m"
-              />
-            </Field>
-            <Field label="Max. Leistung">
-              <NumInput
-                value={data.maxPower ?? 40}
-                onChange={v => onUpdate({ maxPower: v })}
-                min={1}
-                max={500}
-                step={5}
-                unit="W"
-              />
-            </Field>
-            <PumpCurveDiagram maxHead={data.maxHead ?? 6} maxPower={data.maxPower ?? 40} />
-          </>
+        )}
+        {/* Pump curve parameters – used directly in efficiency-curve mode, as envelope otherwise */}
+        <Field label="Pumpenkurve – Max. Förderhöhe">
+          <NumInput value={data.maxHead ?? 6} onChange={v => onUpdate({ maxHead: v })} min={0.5} max={50} step={0.5} unit="m" />
+        </Field>
+        <Field label="Pumpenkurve – Max. Leistung">
+          <NumInput value={data.maxPower ?? 40} onChange={v => onUpdate({ maxPower: v })} min={1} max={5000} step={10} unit="W" />
+        </Field>
+        {data.mode !== 'efficiency-curve' && (
+          <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+            <input type="checkbox" checked={!!data.applyCurveLimit}
+              onChange={e => onUpdate({ applyCurveLimit: e.target.checked })} />
+            Pumpenkurve als Envelope (begrenzt Betriebsart)
+          </label>
+        )}
+        {showCurveParams && (
+          <PumpCurveDiagram maxHead={data.maxHead ?? 6} maxPower={data.maxPower ?? 40} />
         )}
       </Section>
     </>
@@ -498,10 +498,314 @@ function BufferSourcePanel({ data, onUpdate }: { data: BufferSourceData; onUpdat
           </>
         )}
       </Section>
-      <Section title="Primärpumpe">
+      <Section title="Primärpumpe (Legacy)">
         <Field label="Volumenstrom">
           <NumInput value={data.primaryFlow} onChange={v => onUpdate({ primaryFlow: v })} min={0.05} max={5} step={0.05} unit="m³/h" />
         </Field>
+      </Section>
+    </>
+  );
+}
+
+// ── Phase 13 panels ──────────────────────────────────────────────────────────
+
+function SensorField({
+  label, sensor, bufferLayers, allNodes, onChange,
+}: {
+  label: string;
+  sensor: GeneratorSensor;
+  bufferLayers: number;
+  allNodes: HydraNode[];
+  onChange: (s: GeneratorSensor) => void;
+}) {
+  return (
+    <Field label={label}>
+      <div className="flex flex-col gap-1">
+        <label className="flex items-center gap-1 text-xs">
+          <input type="radio" name={`sensor-${label}`} value="buffer-layer"
+            checked={sensor.type === 'buffer-layer'}
+            onChange={() => onChange({ type: 'buffer-layer', layerIndex: Math.max(0, bufferLayers - 1) })}
+          />
+          Pufferspeicher-Schicht
+        </label>
+        {sensor.type === 'buffer-layer' && (
+          <div className="ml-4 flex items-center gap-1">
+            <NumInput
+              value={sensor.layerIndex}
+              onChange={v => onChange({ type: 'buffer-layer', layerIndex: Math.round(v) })}
+              min={0} max={Math.max(0, bufferLayers - 1)} step={1}
+            />
+            <span className="text-xs text-gray-400 shrink-0">
+              ({sensor.layerIndex === 0 ? 'Boden' : sensor.layerIndex >= bufferLayers - 1 ? 'Kopf' : `Schicht ${sensor.layerIndex}`})
+            </span>
+          </div>
+        )}
+        <label className="flex items-center gap-1 text-xs">
+          <input type="radio" name={`sensor-${label}`} value="node"
+            checked={sensor.type === 'node'}
+            onChange={() => onChange({ type: 'node', nodeId: allNodes[0]?.id ?? '' })}
+          />
+          Knoten – Rücklauftemperatur (RL)
+        </label>
+        {sensor.type === 'node' && (
+          <select
+            className="nodrag ml-4 border border-gray-300 rounded px-1 py-0.5 text-xs"
+            value={sensor.nodeId}
+            onChange={e => onChange({ type: 'node', nodeId: e.target.value })}
+          >
+            {allNodes.map(n => (
+              <option key={n.id} value={n.id}>{(n.data as any).label || n.id} ({n.type})</option>
+            ))}
+          </select>
+        )}
+        <label className="flex items-center gap-1 text-xs">
+          <input type="radio" name={`sensor-${label}`} value="node-supply"
+            checked={sensor.type === 'node-supply'}
+            onChange={() => onChange({ type: 'node-supply', nodeId: allNodes[0]?.id ?? '' })}
+          />
+          Knoten – Vorlauftemperatur (VL)
+        </label>
+        {sensor.type === 'node-supply' && (
+          <select
+            className="nodrag ml-4 border border-gray-300 rounded px-1 py-0.5 text-xs"
+            value={sensor.nodeId}
+            onChange={e => onChange({ type: 'node-supply', nodeId: e.target.value })}
+          >
+            {allNodes.map(n => (
+              <option key={n.id} value={n.id}>{(n.data as any).label || n.id} ({n.type})</option>
+            ))}
+          </select>
+        )}
+      </div>
+    </Field>
+  );
+}
+
+function LockoutTable({ periods, onChange }: {
+  periods: LockoutPeriod[];
+  onChange: (p: LockoutPeriod[]) => void;
+}) {
+  const toHHMM = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+  };
+  const fromHHMM = (s: string) => {
+    const [h, m] = s.split(':').map(Number);
+    return ((h || 0) * 3600 + (m || 0) * 60);
+  };
+  return (
+    <div className="flex flex-col gap-1">
+      {periods.map((p, i) => (
+        <div key={i} className="flex items-center gap-1">
+          <input type="time" value={toHHMM(p.startTime)} className="nodrag text-xs border rounded px-1 py-0.5"
+            onChange={e => { const n = [...periods]; n[i] = { ...n[i], startTime: fromHHMM(e.target.value) }; onChange(n); }} />
+          <span className="text-xs text-gray-400">–</span>
+          <input type="time" value={toHHMM(p.endTime)} className="nodrag text-xs border rounded px-1 py-0.5"
+            onChange={e => { const n = [...periods]; n[i] = { ...n[i], endTime: fromHHMM(e.target.value) }; onChange(n); }} />
+          <button onClick={() => onChange(periods.filter((_, j) => j !== i))}
+            className="nodrag text-xs text-red-400 hover:text-red-600 px-1">✕</button>
+        </div>
+      ))}
+      <button onClick={() => onChange([...periods, { startTime: 0, endTime: 3600 }])}
+        className="nodrag text-xs text-blue-600 hover:underline text-left">+ Sperrzeit hinzufügen</button>
+    </div>
+  );
+}
+
+function HeatGeneratorPanel({
+  data, onUpdate, allNodes,
+}: { data: HeatGeneratorData; onUpdate: (p: Record<string, unknown>) => void; allNodes: HydraNode[] }) {
+  const bufferNode = allNodes.find(n => n.type === 'buffer');
+  const bufLayers = bufferNode ? (bufferNode.data as BufferData).bufferLayers : 10;
+  const sensor = data.sensor ?? { type: 'buffer-layer', layerIndex: bufLayers - 1 };
+
+  return (
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput value={data.description || ''} onChange={v => onUpdate({ description: v || undefined })}
+            placeholder="Optional" />
+        </Field>
+      </Section>
+
+      <Section title="Betriebsart">
+        <Field label="Modus">
+          <select value={data.mode} onChange={e => onUpdate({ mode: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
+            <option value="variable">Variable Leistung (Proportionalregler)</option>
+            <option value="on-off">Ein/Aus (Zweipunktregler)</option>
+            <option value="constant">Konstante Leistung</option>
+          </select>
+        </Field>
+        <Field label="Maximalleistung">
+          <NumInput value={data.maxPower} onChange={v => onUpdate({ maxPower: v })} min={100} max={100000} step={100} unit="W" />
+        </Field>
+        <Field label="Minimalleistung">
+          <NumInput value={data.minPower} onChange={v => onUpdate({ minPower: v })} min={0} max={data.maxPower} step={100} unit="W" />
+        </Field>
+      </Section>
+
+      {data.mode === 'variable' && (
+        <Section title="Variable Leistung – Regelung">
+          <Field label="Zieltemperatur">
+            <NumInput value={data.targetTemp} onChange={v => onUpdate({ targetTemp: v })} min={20} max={95} step={1} unit="°C" />
+          </Field>
+          <Field label="Proportionalband (P-Anteil)">
+            <NumInput value={data.proportionalBand} onChange={v => onUpdate({ proportionalBand: v })} min={0.5} max={20} step={0.5} unit="K" />
+          </Field>
+          <Field label="Integralzeit Ti">
+            <NumInput value={(data.integralTime as number) ?? 120} onChange={v => onUpdate({ integralTime: v })} min={0} max={3600} step={10} unit="s" />
+          </Field>
+          <p className="text-xs text-gray-400">Ti = 0 → reiner P-Regler. Empfehlung: 60–300 s.</p>
+          <SensorField label="Temperatursensor" sensor={sensor} bufferLayers={bufLayers}
+            allNodes={allNodes} onChange={s => onUpdate({ sensor: s })} />
+        </Section>
+      )}
+
+      {data.mode === 'on-off' && (
+        <Section title="Ein/Aus – Regelung">
+          <Field label="Einschalttemperatur">
+            <NumInput value={data.onTemp} onChange={v => onUpdate({ onTemp: v })} min={20} max={90} step={1} unit="°C" />
+          </Field>
+          <Field label="Ausschalttemperatur">
+            <NumInput value={data.offTemp} onChange={v => onUpdate({ offTemp: v })} min={20} max={95} step={1} unit="°C" />
+          </Field>
+          <SensorField label="Temperatursensor" sensor={sensor} bufferLayers={bufLayers}
+            allNodes={allNodes} onChange={s => onUpdate({ sensor: s })} />
+        </Section>
+      )}
+
+      <Section title="Integrierte Kreispumpe">
+        <p className="text-xs text-gray-400 -mt-1">Treibt den Kreislauf direkt – kein separater Pumpen-Knoten nötig.</p>
+        <Field label="Modus">
+          <select value={data.pumpMode} onChange={e => onUpdate({ pumpMode: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
+            <option value="constant">Konstanter Volumenstrom</option>
+            <option value="constant-pressure">Konstantdruck</option>
+            <option value="proportional-pressure">Proportionaldruck</option>
+            <option value="proportional">Proportional zur Leistung</option>
+            <option value="follow-secondary">Gleich Sekundärkreis</option>
+          </select>
+        </Field>
+        {data.pumpMode === 'constant' && (
+          <Field label="Volumenstrom">
+            <NumInput value={data.pumpConstantFlow} onChange={v => onUpdate({ pumpConstantFlow: v })} min={0.05} max={10} step={0.05} unit="m³/h" />
+          </Field>
+        )}
+        {data.pumpMode === 'constant-pressure' && (
+          <Field label="Förderdruck">
+            <NumInput value={(data.pumpConstantPressure as number) ?? ((data.pumpMaxHead as number ?? 3) * 10000)}
+              onChange={v => onUpdate({ pumpConstantPressure: v })} min={500} max={200000} step={500} unit="Pa" />
+          </Field>
+        )}
+        {(data.pumpMode === 'proportional-pressure' || data.pumpMode === 'constant-pressure') && (
+          <>
+            <Field label="Max. Förderhöhe (Pumpenkurve)">
+              <NumInput value={(data.pumpMaxHead as number) ?? 3} onChange={v => onUpdate({ pumpMaxHead: v })} min={0.5} max={50} step={0.5} unit="m" />
+            </Field>
+            <Field label="Max. Leistung (Pumpenkurve)">
+              <NumInput value={(data.pumpMaxPower as number) ?? 200} onChange={v => onUpdate({ pumpMaxPower: v })} min={1} max={5000} step={10} unit="W" />
+            </Field>
+            <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+              <input type="checkbox" checked={!!(data.pumpApplyCurveLimit)}
+                onChange={e => onUpdate({ pumpApplyCurveLimit: e.target.checked })} />
+              Pumpenkurve als Envelope aktivieren
+            </label>
+          </>
+        )}
+        {data.pumpMode === 'proportional-pressure' && (
+          <Field label="Auslegungsvolumenstrom">
+            <NumInput value={data.pumpMaxFlow} onChange={v => onUpdate({ pumpMaxFlow: v })} min={0.05} max={10} step={0.05} unit="m³/h" />
+          </Field>
+        )}
+        {data.pumpMode === 'proportional' && (
+          <>
+            <Field label="Min-Volumenstrom (bei Minleistung)">
+              <NumInput value={data.pumpMinFlow} onChange={v => onUpdate({ pumpMinFlow: v })} min={0.01} max={5} step={0.05} unit="m³/h" />
+            </Field>
+            <Field label="Max-Volumenstrom (bei Maxleistung)">
+              <NumInput value={data.pumpMaxFlow} onChange={v => onUpdate({ pumpMaxFlow: v })} min={0.05} max={10} step={0.05} unit="m³/h" />
+            </Field>
+          </>
+        )}
+      </Section>
+
+      <Section title="Sperrzeiten">
+        <LockoutTable periods={data.lockoutPeriods ?? []} onChange={p => onUpdate({ lockoutPeriods: p })} />
+      </Section>
+    </>
+  );
+}
+
+function BufferPanel({ data, onUpdate }: { data: BufferData; onUpdate: (p: Record<string, unknown>) => void }) {
+  return (
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput value={data.description || ''} onChange={v => onUpdate({ description: v || undefined })}
+            placeholder="Optional" />
+        </Field>
+      </Section>
+      <Section title="Topologie">
+        <Field label="Hydraulische Einbindung">
+          <select value={data.topology} onChange={e => onUpdate({ topology: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
+            <option value="parallel">4-Anschluss (Parallelhydraulik)</option>
+            <option value="series-return">2-Anschluss (Reihen-Rücklaufspeicher)</option>
+          </select>
+        </Field>
+      </Section>
+      <Section title="Pufferspeicher">
+        <Field label="Speichervolumen">
+          <NumInput value={data.bufferVolume} onChange={v => onUpdate({ bufferVolume: v })} min={50} max={5000} step={50} unit="L" />
+        </Field>
+        <Field label="Schichten">
+          <NumInput value={data.bufferLayers} onChange={v => onUpdate({ bufferLayers: Math.round(v) })} min={3} max={30} step={1} />
+        </Field>
+        <Field label="Starttemperatur">
+          <NumInput value={data.bufferInitTemp} onChange={v => onUpdate({ bufferInitTemp: v })} min={10} max={90} unit="°C" />
+        </Field>
+        <Field label="Wärmeverlust">
+          <NumInput value={data.bufferHeatLoss} onChange={v => onUpdate({ bufferHeatLoss: v })} min={0} max={50} step={0.5} unit="W/K" />
+        </Field>
+        <Field label="Turbulenzfaktor α">
+          <NumInput value={data.turbulenceFactor} onChange={v => onUpdate({ turbulenceFactor: v })} min={0.005} max={0.1} step={0.005} />
+        </Field>
+      </Section>
+    </>
+  );
+}
+
+function FlowBypassPanel({ data, onUpdate }: { data: FlowBypassData; onUpdate: (p: Record<string, unknown>) => void }) {
+  return (
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput value={data.description || ''} onChange={v => onUpdate({ description: v || undefined })}
+            placeholder="Optional" />
+        </Field>
+      </Section>
+      <Section title="Überströmventil">
+        <Field label="Mindestvolumenstrom">
+          <NumInput value={data.minFlow} onChange={v => onUpdate({ minFlow: v })} min={0.01} max={10} step={0.05} unit="m³/h" />
+        </Field>
+        <Field label="kVs (Ventil voll offen)">
+          <NumInput value={data.kVs} onChange={v => onUpdate({ kVs: v })} min={0.01} max={20} step={0.1} unit="m³/h" />
+        </Field>
+        <Field label="Proportionalzone">
+          <NumInput value={data.proportionalBand} onChange={v => onUpdate({ proportionalBand: v })} min={0.01} max={2} step={0.01} unit="m³/h" />
+        </Field>
+        <p className="text-xs text-gray-400">Öffnet wenn Kreisvolumenstrom &lt; Mindestvolumenstrom</p>
       </Section>
     </>
   );
@@ -583,7 +887,7 @@ function TeePanel({ data, onUpdate }: { data: TeeData; onUpdate: (p: Record<stri
 
 // ── Main panel ──────────────────────────────────────────────────────────────
 
-export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUpdateEdge, supplyTemp, outsideTemp, globalParams }: Props) {
+export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUpdateEdge, supplyTemp, outsideTemp, globalParams, allNodes = [] }: Props) {
   const isEmpty = !selectedNode && !selectedEdge;
 
   return (
@@ -627,6 +931,25 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         {selectedNode?.type === 'buffer-source' && (
           <BufferSourcePanel
             data={selectedNode.data as BufferSourceData}
+            onUpdate={p => onUpdateNode(selectedNode.id, p)}
+          />
+        )}
+        {selectedNode?.type === 'buffer' && (
+          <BufferPanel
+            data={selectedNode.data as BufferData}
+            onUpdate={p => onUpdateNode(selectedNode.id, p)}
+          />
+        )}
+        {selectedNode?.type === 'heat-generator' && (
+          <HeatGeneratorPanel
+            data={selectedNode.data as HeatGeneratorData}
+            onUpdate={p => onUpdateNode(selectedNode.id, p)}
+            allNodes={allNodes}
+          />
+        )}
+        {selectedNode?.type === 'flow-bypass' && (
+          <FlowBypassPanel
+            data={selectedNode.data as FlowBypassData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}

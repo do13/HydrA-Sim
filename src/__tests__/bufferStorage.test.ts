@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { stepBuffer, generatorOutletTemp, generatorOnOffPower } from '../engine/bufferStorage';
+import {
+  stepBuffer, generatorOutletTemp, generatorOnOffPower,
+  computeVariablePower, isLockoutActive, computePrimaryFlow,
+  stepBufferSeries,
+} from '../engine/bufferStorage';
 
 const baseCfg = {
   volume: 0.3,    // 300 L
@@ -102,3 +106,163 @@ describe('bufferStorage – generatorOnOffPower', () => {
     expect(on).toBe(false);
   });
 });
+
+// ── PI controller (computeVariablePower) ──────────────────────────────────────
+
+describe('computeVariablePower – PI controller', () => {
+  const band = 5;     // K
+  const Ti   = 120;   // s
+  const maxP = 8000;  // W
+  const minP = 0;
+  const dt   = 60;    // s
+
+  it('full power when sensor far below target', () => {
+    const { power } = computeVariablePower(30, 65, band, Ti, maxP, minP, 0, dt);
+    expect(power).toBe(maxP);
+  });
+
+  it('zero power when sensor above target (P-only, no integral)', () => {
+    const { power } = computeVariablePower(70, 65, band, 0, maxP, minP, 0, dt);
+    expect(power).toBe(0);
+  });
+
+  it('integral accumulates over multiple steps to reduce steady-state error', () => {
+    let integral = 0;
+    // Small error: sensor at target-1 K (P alone gives only ~1600 W)
+    for (let i = 0; i < 50; i++) {
+      const r = computeVariablePower(64, 65, band, Ti, maxP, minP, integral, dt);
+      integral = r.newIntegral;
+    }
+    const { power } = computeVariablePower(64, 65, band, Ti, maxP, minP, integral, dt);
+    // After 50 steps of 60s at 1K error, integral should push power above pure-P value
+    const purePower = (1 / band) * maxP; // = 1600 W
+    expect(power).toBeGreaterThan(purePower);
+  });
+
+  it('anti-windup: integral does not grow when output is saturated at max', () => {
+    let integral = 0;
+    for (let i = 0; i < 20; i++) {
+      const r = computeVariablePower(20, 65, band, Ti, maxP, minP, integral, dt);
+      integral = r.newIntegral;
+    }
+    const integralAfter20 = integral;
+    for (let i = 0; i < 20; i++) {
+      const r = computeVariablePower(20, 65, band, Ti, maxP, minP, integral, dt);
+      integral = r.newIntegral;
+    }
+    // Integral should stop growing once saturated (anti-windup)
+    expect(integral).toBeCloseTo(integralAfter20, 0);
+  });
+
+  it('minPower is respected', () => {
+    const minPower = 2000;
+    const { power } = computeVariablePower(70, 65, band, Ti, maxP, minPower, 0, dt);
+    expect(power).toBeGreaterThanOrEqual(minPower);
+  });
+
+  it('returns numeric newIntegral', () => {
+    const { newIntegral } = computeVariablePower(60, 65, band, Ti, maxP, minP, 0, dt);
+    expect(isNaN(newIntegral)).toBe(false);
+  });
+});
+
+// ── Lockout periods ───────────────────────────────────────────────────────────
+
+describe('isLockoutActive', () => {
+  const periods = [
+    { startTime: 7200,  endTime: 10800 }, // 2h–3h
+    { startTime: 21600, endTime: 25200 }, // 6h–7h
+  ];
+
+  it('active during a lockout window', () => {
+    expect(isLockoutActive(periods, 7200)).toBe(true);
+    expect(isLockoutActive(periods, 9000)).toBe(true);
+    expect(isLockoutActive(periods, 10799)).toBe(true);
+  });
+
+  it('inactive exactly at end time (exclusive)', () => {
+    expect(isLockoutActive(periods, 10800)).toBe(false);
+  });
+
+  it('inactive before any window', () => {
+    expect(isLockoutActive(periods, 0)).toBe(false);
+    expect(isLockoutActive(periods, 7199)).toBe(false);
+  });
+
+  it('inactive between windows', () => {
+    expect(isLockoutActive(periods, 14400)).toBe(false);
+  });
+
+  it('inactive with empty periods list', () => {
+    expect(isLockoutActive([], 5000)).toBe(false);
+  });
+});
+
+// ── computePrimaryFlow ────────────────────────────────────────────────────────
+
+describe('computePrimaryFlow', () => {
+  it('constant mode returns pumpConstantFlow', () => {
+    expect(computePrimaryFlow('constant', 5000, 8000, 0, 0.3, 1.0, 0.6, 0.5)).toBe(0.6);
+  });
+
+  it('follow-secondary returns secondaryFlowM3h', () => {
+    expect(computePrimaryFlow('follow-secondary', 5000, 8000, 0, 0.3, 1.0, 0.6, 0.45)).toBe(0.45);
+  });
+
+  it('pressure modes return secondaryFlowM3h (hydraulic solve provides flow)', () => {
+    expect(computePrimaryFlow('constant-pressure', 5000, 8000, 0, 0.3, 1.0, 0.6, 0.38)).toBe(0.38);
+    expect(computePrimaryFlow('proportional-pressure', 5000, 8000, 0, 0.3, 1.0, 0.6, 0.42)).toBe(0.42);
+  });
+
+  it('proportional mode interpolates between min and max flow', () => {
+    // At 50% power: flow = 0.3 + 0.5*(1.0-0.3) = 0.65
+    const flow = computePrimaryFlow('proportional', 4000, 8000, 0, 0.3, 1.0, 0.6, 0.5);
+    expect(flow).toBeCloseTo(0.65, 2);
+  });
+
+  it('proportional mode at max power returns pumpMaxFlow', () => {
+    const flow = computePrimaryFlow('proportional', 8000, 8000, 0, 0.3, 1.0, 0.6, 0.5);
+    expect(flow).toBeCloseTo(1.0, 2);
+  });
+
+  it('proportional mode at min power returns pumpMinFlow', () => {
+    const flow = computePrimaryFlow('proportional', 0, 8000, 0, 0.3, 1.0, 0.6, 0.5);
+    expect(flow).toBeCloseTo(0.3, 2);
+  });
+});
+
+// ── Series-return buffer ──────────────────────────────────────────────────────
+
+describe('stepBufferSeries', () => {
+  const cfg = {
+    volume: 0.1,     // 100 L
+    nLayers: 5,
+    diameter: 0.35,
+    heatLossUA: 2,
+    ambientTemp: 20,
+    turbulenceFactor: 0.02,
+  };
+
+  it('cold return cools top layer over time', () => {
+    const T = [40, 50, 60, 65, 70];
+    const T_top_before = T[4];
+    stepBufferSeries(T, 0.5 / 3600, 30, 300, cfg); // cold return 30°C
+    expect(T[4]).toBeLessThan(T_top_before); // top should cool
+  });
+
+  it('warm return heats bottom layer over time', () => {
+    const T = [30, 35, 40, 45, 50];
+    const T_bot_before = T[0];
+    stepBufferSeries(T, 0.5 / 3600, 60, 300, cfg); // warm return 60°C
+    expect(T[0]).toBeGreaterThan(T_bot_before);
+  });
+
+  it('does not produce NaN', () => {
+    const T = [40, 45, 50, 55, 60];
+    for (let i = 0; i < 20; i++) {
+      stepBufferSeries(T, 0.3 / 3600, 35, 60, cfg);
+    }
+    T.forEach(v => expect(isNaN(v)).toBe(false));
+  });
+});
+

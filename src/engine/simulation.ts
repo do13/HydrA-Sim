@@ -1,7 +1,14 @@
 import { solveHydraulics, thermostatPos } from './hydraulics';
 import { computeRadiatorHeat, getExternalHeatPowerAtTime } from './thermodynamics';
-import { stepBuffer, generatorOutletTemp, generatorOnOffPower } from './bufferStorage';
-import type { HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData, BufferSourceData } from '../types';
+import {
+  stepBuffer, generatorOutletTemp, generatorOnOffPower,
+  getGeneratorSensorTemp, computeVariablePower, isLockoutActive,
+  computePrimaryFlow, stepBufferSeries,
+} from './bufferStorage';
+import type {
+  HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData,
+  BufferSourceData, HeatGeneratorData, BufferData, FlowBypassData,
+} from '../types';
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -17,6 +24,12 @@ export interface SimDataPoint {
     returnTemp: number;
     availablePressurePa: number;
   }[];
+  bypasses: {
+    nodeId: string;
+    label: string;
+    flowM3h: number;
+    valvePos: number;
+  }[];
   totalFlowM3h: number;
   hydraulic: {
     edgeFlows: Record<string, number>;
@@ -26,12 +39,15 @@ export interface SimDataPoint {
     pumpPressurePa: number;
   };
   buffer?: {
-    layerTemps: number[];     // [bottom … top]
+    layerTemps: number[];
     topTemp: number;
     bottomTemp: number;
     generatorPowerW: number;
+    generatorPowerPercent: number;
     primaryFlowM3h: number;
     generatorOn: boolean;
+    sensorTemp: number;
+    lockoutActive: boolean;
   };
 }
 
@@ -84,35 +100,82 @@ export function runSimulation(
   const radiatorNodes = nodes.filter(n => n.type === 'radiator');
   if (radiatorNodes.length === 0) return { result: [], truncated: false, error: 'Keine Heizkörper im Netz' };
 
-  // ── Heat-source detection ─────────────────────────────────────────────────
-  const bufferNode = nodes.find(n => n.type === 'buffer-source');
-  const sourceNode = nodes.find(n => n.type === 'source');
+  // ── Node detection ────────────────────────────────────────────────────────
+  const legacyBufNode = nodes.find(n => n.type === 'buffer-source');
+  const newBufNode    = nodes.find(n => n.type === 'buffer');
+  const genNode       = nodes.find(n => n.type === 'heat-generator');
+  const sourceNode    = nodes.find(n => n.type === 'source');
+  const bypassNodes   = nodes.filter(n => n.type === 'flow-bypass');
+
+  const legacyBufData = legacyBufNode?.data as BufferSourceData | undefined;
+  const newBufData    = newBufNode?.data as BufferData | undefined;
+  const genData       = genNode?.data as HeatGeneratorData | undefined;
+
+  const isParallelBuf  = !!newBufData && newBufData.topology === 'parallel';
+  const isSeriesBuf    = !!newBufData && newBufData.topology === 'series-return';
+  const hasBuffer      = !!legacyBufData || !!newBufData;
   const fixedSupplyTemp = (sourceNode?.data as SourceData)?.supplyTemp ?? 70;
 
-  // Buffer simulation state
-  const bufferData = bufferNode?.data as BufferSourceData | undefined;
-  const bufferTemps: number[] = bufferData
-    ? Array(bufferData.bufferLayers).fill(bufferData.bufferInitTemp)
-    : [];
-  let generatorOn = false;
+  // ── Buffer state ──────────────────────────────────────────────────────────
+  const bufLayers   = legacyBufData?.bufferLayers ?? newBufData?.bufferLayers ?? 0;
+  const bufInitTemp = legacyBufData?.bufferInitTemp ?? newBufData?.bufferInitTemp ?? 40;
+  const bufVolume   = legacyBufData?.bufferVolume ?? newBufData?.bufferVolume ?? 200;
+  const bufHeatLoss = legacyBufData?.bufferHeatLoss ?? newBufData?.bufferHeatLoss ?? 5;
+  const bufTurb     = legacyBufData?.turbulenceFactor ?? newBufData?.turbulenceFactor ?? 0.02;
+  const bufferTemps: number[] = bufLayers > 0 ? Array(bufLayers).fill(bufInitTemp) : [];
 
-  // Helper: current supply temperature (buffer top or fixed source)
-  const getSupplyTemp = () =>
-    bufferTemps.length > 0 ? bufferTemps[bufferTemps.length - 1] : fixedSupplyTemp;
+  const bufCfg = {
+    volume: bufVolume / 1000,
+    nLayers: bufLayers,
+    diameter: Math.sqrt(bufVolume / 1000 / (Math.PI * 2)),
+    heatLossUA: bufHeatLoss,
+    ambientTemp: globalParams.outsideTemp + 20,
+    turbulenceFactor: bufTurb,
+  };
 
-  // ── Pipe water thermal capacity per radiator ──────────────────────────────
+  // ── Generator state ───────────────────────────────────────────────────────
+  let generatorOn      = false;
+  let generatorPowerW  = 0;
+  let generatorIntegral = 0; // accumulated error integral for PI controller [K·s]
+  let primaryFlowM3h   = genData?.pumpConstantFlow ?? legacyBufData?.primaryFlow ?? 0.6;
+  let T_gen_inlet = bufLayers > 0 ? bufferTemps[bufferTemps.length - 1] : fixedSupplyTemp;
+  // Bypass control uses heating-circuit-only flow (radiators, no bypass) to avoid self-oscillation
+  let lastHeatingFlowM3h = primaryFlowM3h;
+
+  // ── Supply temperature getter ─────────────────────────────────────────────
+  const RHO_CP_WATER = 975 * 4180;
+  const getSupplyTemp = (): number => {
+    if (legacyBufData && bufferTemps.length > 0) return bufferTemps[bufferTemps.length - 1];
+    if (isParallelBuf && bufferTemps.length > 0)  return bufferTemps[bufferTemps.length - 1];
+    if (isSeriesBuf && genData) {
+      // Series: generator adds heat to water coming out of buffer top
+      const inlet = bufferTemps.length > 0 ? bufferTemps[bufferTemps.length - 1] : T_gen_inlet;
+      const Q_m3s = Math.max(1e-6, primaryFlowM3h / 3600);
+      return inlet + generatorPowerW / (Q_m3s * RHO_CP_WATER);
+    }
+    if (genData) {
+      // No buffer: generator adds heat to circuit return
+      const Q_m3s = Math.max(1e-6, primaryFlowM3h / 3600);
+      return T_gen_inlet + generatorPowerW / (Q_m3s * RHO_CP_WATER);
+    }
+    return fixedSupplyTemp;
+  };
+
+  // ── Pipe water thermal capacity per radiator (initial solve) ─────────────
   const pipeCapPerRad = new Map<string, number>();
   {
     const initTemps = new Map<string, number>(
       radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
     );
-    const initResult = solveHydraulics(nodes, edges, initTemps, { supplyTemp: getSupplyTemp() });
+    const initResult = solveHydraulics(nodes, edges, initTemps, {
+      supplyTemp: getSupplyTemp(), generatorFlow: primaryFlowM3h,
+    });
     for (const rf of initResult.radiatorFlows) {
       pipeCapPerRad.set(rf.nodeId, rf.upstreamPipeCapWh);
     }
   }
 
-  // ── Thermostat sensor state (first-order lag) ─────────────────────────────
+  // ── Thermostat state ──────────────────────────────────────────────────────
   const roomTemps = new Map<string, number>(
     radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
   );
@@ -126,6 +189,7 @@ export function runSimulation(
   const result: SimulationResult = [];
 
   for (let step = 0; step <= stepsToRun; step++) {
+    const timeSec  = step * dt;
     const supplyTemp = getSupplyTemp();
 
     // 1. Sensor low-pass filter (TRV wax element thermal lag)
@@ -139,13 +203,22 @@ export function runSimulation(
       );
     }
 
-    // 2. Valve positions from filtered temperature
+    // 2. Valve positions: thermostat for radiators, flow-based for bypass valves
     const valvePositions = new Map<string, number>(
       radiatorNodes.map(n => [n.id, thermostatPos(n.data as RadiatorData, sensedTemp.get(n.id)!)])
     );
+    for (const bn of bypassNodes) {
+      const d = bn.data as FlowBypassData;
+      // Use heating-circuit flow only (excludes bypass own contribution) to prevent oscillation
+      const deviation = Math.max(0, d.minFlow - lastHeatingFlowM3h);
+      const pos = Math.min(1, deviation / Math.max(0.001, d.proportionalBand));
+      valvePositions.set(bn.id, pos);
+    }
 
     // 3. Hydraulic solve
-    const hydraulics = solveHydraulics(nodes, edges, roomTemps, { supplyTemp, valvePositions });
+    const hydraulics = solveHydraulics(nodes, edges, roomTemps, {
+      supplyTemp, valvePositions, generatorFlow: primaryFlowM3h,
+    });
     if (hydraulics.error && step === 0) return { result: [], truncated: false, error: hydraulics.error };
 
     // 4. Thermal state for each radiator
@@ -163,22 +236,40 @@ export function runSimulation(
       };
     });
 
-    // 5. Buffer snapshot for data point
+    // 5. Generator and buffer snapshot for data point
     let bufferSnap: SimDataPoint['buffer'];
-    if (bufferData && bufferTemps.length > 0) {
+    if (hasBuffer || genData) {
+      // Always use getGeneratorSensorTemp: correctly falls back to supplyTemp when no buffer
+      const sensorTemp = genData
+        ? getGeneratorSensorTemp(bufferTemps, genData.sensor, hydraulics.nodeReturnTemps, supplyTemp)
+        : supplyTemp;
+      const lockoutNow = genData ? isLockoutActive(genData.lockoutPeriods, timeSec) : false;
+      const maxPow = genData?.maxPower ?? legacyBufData?.generatorPower ?? 0;
       bufferSnap = {
         layerTemps: [...bufferTemps],
-        topTemp: bufferTemps[bufferTemps.length - 1],
-        bottomTemp: bufferTemps[0],
-        generatorPowerW: generatorOn ? bufferData.generatorPower : 0,
-        primaryFlowM3h: bufferData.primaryFlow,
+        topTemp: bufferTemps[bufferTemps.length - 1] ?? bufInitTemp,
+        bottomTemp: bufferTemps[0] ?? bufInitTemp,
+        generatorPowerW,
+        generatorPowerPercent: maxPow > 0 ? (generatorPowerW / maxPow) * 100 : 0,
+        primaryFlowM3h,
         generatorOn,
+        sensorTemp,
+        lockoutActive: lockoutNow,
       };
     }
 
     result.push({
-      time: step * dt,
+      time: timeSec,
       radiators: radData,
+      bypasses: bypassNodes.map(bn => {
+        const bf = hydraulics.radiatorFlows.find(r => r.nodeId === bn.id);
+        return {
+          nodeId: bn.id,
+          label: (bn.data as FlowBypassData).label,
+          flowM3h: bf?.flowM3h ?? 0,
+          valvePos: valvePositions.get(bn.id) ?? 0,
+        };
+      }),
       totalFlowM3h: hydraulics.totalFlowM3h,
       hydraulic: {
         edgeFlows: Object.fromEntries(hydraulics.edgeFlows),
@@ -197,45 +288,96 @@ export function runSimulation(
       const roomTemp = roomTemps.get(n.id)!;
       const entry = radData.find(r => r.nodeId === n.id)!;
       const C_eff = d.roomHeatCapacity + (pipeCapPerRad.get(n.id) ?? 0);
-      const externalHeatW = getTotalExternalHeatPower(d, globalParams, step * dt);
+      const externalHeatW = getTotalExternalHeatPower(d, globalParams, timeSec);
       roomTemps.set(n.id,
         roomTemp + dt * (entry.heatW + externalHeatW - d.roomHeatLoss * (roomTemp - globalParams.outsideTemp)) / (C_eff * 3600)
       );
     }
 
-    // 7. Buffer update (only if buffer-source node present)
-    if (bufferData && bufferTemps.length > 0) {
-      const Q_sec = hydraulics.totalFlowM3h / 3600; // m³/s
-      const T_sec_return = avgReturnTemp(radData, bufferTemps[0]);
-      const Q_prim = bufferData.primaryFlow / 3600; // m³/s
+    // 7. Generator control (new heat-generator node)
+    if (genData) {
+      // Always use getGeneratorSensorTemp: for buffer-layer+no buffer it returns supplyTemp,
+      // which is the physically correct control variable for a boiler/heat pump without buffer.
+      const sensorTemp = getGeneratorSensorTemp(bufferTemps, genData.sensor, hydraulics.nodeReturnTemps, supplyTemp);
+      const lockoutNow = isLockoutActive(genData.lockoutPeriods, timeSec);
 
-      // Generator power decision
-      if (bufferData.generatorMode === 'on-off') {
-        const { power, on } = generatorOnOffPower(bufferTemps[bufferTemps.length - 1], generatorOn, bufferData);
-        generatorOn = on;
-        const T_prim_in = generatorOutletTemp(bufferTemps[0], Q_prim, power);
-        stepBuffer(bufferTemps, Q_prim, Q_sec, T_prim_in, T_sec_return, dt, {
-          volume: bufferData.bufferVolume / 1000, // L → m³
-          nLayers: bufferData.bufferLayers,
-          diameter: Math.sqrt(bufferData.bufferVolume / 1000 / (Math.PI * 2)), // rough estimate
-          heatLossUA: bufferData.bufferHeatLoss,
-          ambientTemp: globalParams.outsideTemp + 20, // assume indoor location
-          turbulenceFactor: bufferData.turbulenceFactor,
-        });
-      } else {
-        // Constant mode
+      if (lockoutNow) {
+        generatorPowerW = 0;
+        generatorOn = false;
+      } else if (genData.mode === 'constant') {
+        generatorPowerW = genData.maxPower;
         generatorOn = true;
-        const T_prim_in = generatorOutletTemp(bufferTemps[0], Q_prim, bufferData.generatorPower);
-        stepBuffer(bufferTemps, Q_prim, Q_sec, T_prim_in, T_sec_return, dt, {
-          volume: bufferData.bufferVolume / 1000,
-          nLayers: bufferData.bufferLayers,
-          diameter: Math.sqrt(bufferData.bufferVolume / 1000 / (Math.PI * 2)),
-          heatLossUA: bufferData.bufferHeatLoss,
-          ambientTemp: globalParams.outsideTemp + 20,
-          turbulenceFactor: bufferData.turbulenceFactor,
-        });
+      } else if (genData.mode === 'on-off') {
+        if (generatorOn && sensorTemp >= genData.offTemp) {
+          generatorPowerW = 0; generatorOn = false;
+        } else if (!generatorOn && sensorTemp <= genData.onTemp) {
+          generatorPowerW = genData.maxPower; generatorOn = true;
+        }
+      } else {
+        // variable: PI controller
+        const piResult = computeVariablePower(
+          sensorTemp, genData.targetTemp, genData.proportionalBand,
+          (genData.integralTime as number) ?? 120,
+          genData.maxPower, genData.minPower,
+          generatorIntegral, dt
+        );
+        generatorPowerW   = piResult.power;
+        generatorIntegral = piResult.newIntegral;
+        generatorOn = generatorPowerW > 0;
+      }
+
+      // Compute primary flow for next step
+      primaryFlowM3h = computePrimaryFlow(
+        genData.pumpMode, generatorPowerW, genData.maxPower, genData.minPower,
+        genData.pumpMinFlow, genData.pumpMaxFlow, genData.pumpConstantFlow,
+        hydraulics.totalFlowM3h
+      );
+
+    // 7b. Legacy buffer-source generator control
+    } else if (legacyBufData && bufferTemps.length > 0) {
+      if (legacyBufData.generatorMode === 'on-off') {
+        const r = generatorOnOffPower(bufferTemps[bufferTemps.length - 1], generatorOn, legacyBufData);
+        generatorOn = r.on; generatorPowerW = r.power;
+      } else {
+        generatorOn = true; generatorPowerW = legacyBufData.generatorPower;
+      }
+      primaryFlowM3h = legacyBufData.primaryFlow;
+    }
+
+    // 8. Buffer thermal update
+    const T_circ_return = avgReturnTemp(radData, bufferTemps[0] ?? bufInitTemp);
+
+    if (legacyBufData && bufferTemps.length > 0) {
+      const Q_sec = hydraulics.totalFlowM3h / 3600;
+      const Q_prim = primaryFlowM3h / 3600;
+      const T_prim_in = generatorOutletTemp(bufferTemps[0], Q_prim, generatorPowerW);
+      stepBuffer(bufferTemps, Q_prim, Q_sec, T_prim_in, T_circ_return, dt, bufCfg);
+
+    } else if (newBufData && bufferTemps.length > 0) {
+      if (isParallelBuf && genData) {
+        // Generator charges from buffer bottom → buffer top
+        const Q_sec  = hydraulics.totalFlowM3h / 3600;
+        const Q_prim = primaryFlowM3h / 3600;
+        const T_prim_in = generatorOutletTemp(bufferTemps[0], Q_prim, generatorPowerW);
+        stepBuffer(bufferTemps, Q_prim, Q_sec, T_prim_in, T_circ_return, dt, bufCfg);
+      } else if (isSeriesBuf) {
+        // Entire circuit flow passes through buffer in return line
+        const Q_circuit = hydraulics.totalFlowM3h / 3600;
+        stepBufferSeries(bufferTemps, Q_circuit, T_circ_return, dt, bufCfg);
       }
     }
+
+    // 9. Update generator inlet temperature for next step
+    if (isSeriesBuf && bufferTemps.length > 0) {
+      T_gen_inlet = bufferTemps[bufferTemps.length - 1];
+    } else if (!hasBuffer && genData) {
+      T_gen_inlet = T_circ_return;
+    }
+
+    // Update heating-only flow for bypass control (radiator flows only, no bypass contribution)
+    lastHeatingFlowM3h = hydraulics.radiatorFlows
+      .filter(f => !bypassNodes.some(bn => bn.id === f.nodeId))
+      .reduce((sum, f) => sum + f.flowM3h, 0);
   }
 
   return { result, truncated };

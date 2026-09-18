@@ -8,6 +8,7 @@ import {
   useNodesState,
   useEdgesState,
   useReactFlow,
+  ConnectionMode,
   type Connection,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -16,7 +17,9 @@ import { SourceNode } from './components/nodes/SourceNode';
 import { PumpNode } from './components/nodes/PumpNode';
 import { TeeNode } from './components/nodes/TeeNode';
 import { RadiatorNode } from './components/nodes/RadiatorNode';
-import { BufferSourceNode } from './components/nodes/BufferSourceNode';
+import { BufferSourceNode, BufferNode } from './components/nodes/BufferSourceNode';
+import { HeatGeneratorNode } from './components/nodes/HeatGeneratorNode';
+import { FlowBypassNode } from './components/nodes/FlowBypassNode';
 import { PipeEdge } from './components/edges/PipeEdge';
 import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
@@ -27,7 +30,7 @@ import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { runSimulation, type SimulationResult } from './engine/simulation';
 import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
-import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
+import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash, migrateNetwork } from './utils/export';
 
 import {
   createDefaultNode,
@@ -39,9 +42,19 @@ import {
   type RadiatorData,
   type SourceData,
   type BufferSourceData,
+  type BufferData,
 } from './types';
 
-const nodeTypes = { source: SourceNode, pump: PumpNode, tee: TeeNode, radiator: RadiatorNode, 'buffer-source': BufferSourceNode };
+const nodeTypes = {
+  source: SourceNode,
+  pump: PumpNode,
+  tee: TeeNode,
+  radiator: RadiatorNode,
+  'buffer-source': BufferSourceNode,
+  'buffer': BufferNode,
+  'heat-generator': HeatGeneratorNode,
+  'flow-bypass': FlowBypassNode,
+};
 const edgeTypes = { pipe: PipeEdge };
 
 const initialNodes: HydraNode[] = [
@@ -110,6 +123,7 @@ function FlowApp() {
     simDuration: 36000,
     timeStep: 60,
     valveActuatorTime: 600,
+    designSupplyTemp: 70,
     kvsMaxDpRadiator: 10000,
     kvsMaxFlowRadiator: 0.5,
     kvsMinSpread: 3,
@@ -130,11 +144,13 @@ function FlowApp() {
 
     decodeStateFromUrl(encodedState).then(net => {
       if (!net) return;
-      setNodes(net.nodes as HydraNode[]);
-      setEdges(net.edges as PipeEdgeData[]);
+      const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
+      setNodes(migrated.nodes);
+      setEdges(migrated.edges);
       if (net.globalParams) setGlobalParams(prev => ({
         ...prev,
         ...net.globalParams,
+        designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
         kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
         kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
         kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
@@ -148,13 +164,21 @@ function FlowApp() {
       nodes.filter(n => n.type === 'radiator')
         .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
     );
-    const sourceNode = nodes.find(n => n.type === 'source');
-    const bufNode = nodes.find(n => n.type === 'buffer-source');
-    const supplyTemp = bufNode
-      ? (bufNode.data as BufferSourceData).bufferInitTemp
-      : ((sourceNode?.data as SourceData)?.supplyTemp ?? 70);
-    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp }));
-  }, [nodes, edges]);
+    const sourceNode    = nodes.find(n => n.type === 'source');
+    const legacyBufNode = nodes.find(n => n.type === 'buffer-source');
+    const newBufNode    = nodes.find(n => n.type === 'buffer');
+    const genNode       = nodes.find(n => n.type === 'heat-generator');
+    const supplyTemp = legacyBufNode
+      ? (legacyBufNode.data as BufferSourceData).bufferInitTemp
+      : newBufNode
+      ? (newBufNode.data as BufferData).bufferInitTemp
+      : ((sourceNode?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70);
+    // Pass flow only for flow-based pump modes; pressure modes compute Q inside the solver
+    const genPumpMode = (genNode?.data as any)?.pumpMode as string | undefined;
+    const isGenPressureMode = genPumpMode === 'constant-pressure' || genPumpMode === 'proportional-pressure';
+    const generatorFlow = (genNode && !isGenPressureMode) ? ((genNode.data as any).pumpConstantFlow ?? 0.5) : undefined;
+    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp, generatorFlow }));
+  }, [nodes, edges, globalParams.designSupplyTemp]);
 
   // Auto-solve hydraulics 400 ms after any network change
   useEffect(() => {
@@ -170,11 +194,13 @@ function FlowApp() {
     reader.onload = ev => {
       const net = parseNetworkJSON(ev.target?.result as string);
       if (!net) { alert('Ungültige Netzwerk-Datei'); return; }
-      setNodes(net.nodes as HydraNode[]);
-      setEdges(net.edges as PipeEdgeData[]);
+      const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
+      setNodes(migrated.nodes);
+      setEdges(migrated.edges);
       if (net.globalParams) setGlobalParams(prev => ({
           ...prev,
           ...net.globalParams,
+          designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
           kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
           kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
           kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
@@ -485,6 +511,7 @@ function FlowApp() {
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
+              connectionMode={ConnectionMode.Loose}
               fitView
               fitViewOptions={{ padding: 0.2 }}
               deleteKeyCode={['Backspace', 'Delete']}
@@ -517,10 +544,13 @@ function FlowApp() {
             supplyTemp={
               nodes.find(n => n.type === 'buffer-source')
                 ? (nodes.find(n => n.type === 'buffer-source')!.data as BufferSourceData).bufferInitTemp
-                : ((nodes.find(n => n.type === 'source')?.data as SourceData)?.supplyTemp ?? 70)
+                : nodes.find(n => n.type === 'buffer')
+                ? (nodes.find(n => n.type === 'buffer')!.data as BufferData).bufferInitTemp
+                : ((nodes.find(n => n.type === 'source')?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70)
             }
             outsideTemp={globalParams.outsideTemp}
             globalParams={globalParams}
+            allNodes={nodes}
           />
         </div>
 

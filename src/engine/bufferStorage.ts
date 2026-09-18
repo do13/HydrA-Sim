@@ -8,6 +8,7 @@
  * Advection uses first-order upwind differencing; turbulent mixing is modelled as
  * effective diffusivity scaled by the total volumetric flow rate.
  */
+import type { GeneratorSensor, LockoutPeriod, HeatGeneratorData } from '../types';
 
 const RHO = 975;   // kg/m³
 const CP = 4180;   // J/(kg·K)
@@ -126,4 +127,100 @@ export function generatorOnOffPower(
     return { power: data.generatorPower, on: true };
   }
   return { power: currentlyOn ? data.generatorPower : 0, on: currentlyOn };
+}
+
+// ── Phase 13: Heat generator control helpers ─────────────────────────────────
+
+/** Read current temperature at the configured sensor. */
+export function getGeneratorSensorTemp(
+  bufferTemps: number[],
+  sensor: GeneratorSensor,
+  nodeReturnTemps: Map<string, number>,
+  supplyTemp: number
+): number {
+  if (sensor.type === 'buffer-layer') {
+    const idx = Math.max(0, Math.min(bufferTemps.length - 1, sensor.layerIndex));
+    return bufferTemps[idx] ?? bufferTemps[bufferTemps.length - 1] ?? 20;
+  }
+  if (sensor.type === 'node-supply') {
+    // In the simplified model all supply nodes share the same forward temperature.
+    return supplyTemp;
+  }
+  // type === 'node': return temperature at that node
+  return nodeReturnTemps.get(sensor.nodeId) ?? bufferTemps[bufferTemps.length - 1] ?? supplyTemp;
+}
+
+/** Proportional-Integral controller for variable generator power.
+ * Anti-windup: integral freezes when output is saturated in the deepening direction. */
+export function computeVariablePower(
+  sensorTemp: number,
+  targetTemp: number,
+  proportionalBand: number,
+  integralTime: number,
+  maxPower: number,
+  minPower: number,
+  integral: number,
+  dt: number
+): { power: number; newIntegral: number } {
+  const band = Math.max(0.1, proportionalBand);
+  const error = targetTemp - sensorTemp;
+  const Kp = maxPower / band;
+  const Ki = integralTime > 0 ? Kp / Math.max(1, integralTime) : 0;
+
+  const pRaw = Kp * error + Ki * integral;
+  const power = Math.max(minPower, Math.min(maxPower, pRaw));
+
+  const saturatedHigh = pRaw >= maxPower && error > 0;
+  const saturatedLow  = pRaw <= minPower && error < 0;
+  const newIntegral = (saturatedHigh || saturatedLow) ? integral : integral + error * dt;
+
+  return { power, newIntegral };
+}
+
+/** Returns true if any lockout period is active at the given simulation time. */
+export function isLockoutActive(lockoutPeriods: LockoutPeriod[], timeSec: number): boolean {
+  return lockoutPeriods.some(p => timeSec >= p.startTime && timeSec < p.endTime);
+}
+
+/** Calculate primary pump volume flow based on pump mode. */
+export function computePrimaryFlow(
+  pumpMode: HeatGeneratorData['pumpMode'],
+  currentPower: number,
+  maxPower: number,
+  minPower: number,
+  pumpMinFlow: number,
+  pumpMaxFlow: number,
+  pumpConstantFlow: number,
+  secondaryFlowM3h: number
+): number {
+  if (pumpMode === 'constant') return pumpConstantFlow;
+  // Pressure modes and follow-secondary: flow is determined by the hydraulic solve or secondary
+  if (pumpMode === 'constant-pressure' || pumpMode === 'proportional-pressure' || pumpMode === 'follow-secondary') {
+    return secondaryFlowM3h; // hydraulic solve result becomes the primary flow
+  }
+  // proportional: linear interpolation between min and max flow
+  const powerRange = Math.max(1, maxPower - minPower);
+  const ratio = Math.max(0, Math.min(1, (currentPower - minPower) / powerRange));
+  return pumpMinFlow + ratio * (pumpMaxFlow - pumpMinFlow);
+}
+
+/**
+ * Advance buffer in series-return topology (single flow path).
+ * Water flows in at T_in (index 0, bottom/cold side) and out at index N-1 (top/warm side).
+ * T array is mutated in-place.
+ */
+export function stepBufferSeries(
+  T: number[],
+  Q_m3s: number,
+  T_in: number,
+  dt: number,
+  cfg: BufferConfig
+): void {
+  // Re-use the existing stepBuffer with equal primary and secondary flows.
+  // primary enters at top (N-1), secondary enters at bottom (0).
+  // For series-return the roles are reversed: cold water enters at bottom (index 0)
+  // and exits warm at top (index N-1). We achieve this by treating the incoming
+  // return flow as "secondary" (enters at bottom) with Q_sec = Q_circuit,
+  // and no primary inflow (Q_prim = 0).
+  stepBuffer(T, 0, Q_m3s, T[T.length - 1], T_in, dt, cfg);
 }

@@ -1,4 +1,4 @@
-import type { HydraNode, PipeEdgeData, PipeData, RadiatorData, PumpData } from '../types';
+import type { HydraNode, PipeEdgeData, PipeData, RadiatorData, PumpData, BufferData, FlowBypassData } from '../types';
 import { computeRadiatorHeat } from './thermodynamics';
 
 // ── Physical constants ────────────────────────────────────────────────────────
@@ -10,73 +10,66 @@ const RHO_CP = 975 * 4180; // J/(m³·K)
 // ── Pump characteristic curve ────────────────────────────────────────────────
 
 /**
- * Calculate pump delivery head for efficiency-curve mode.
- * Combines quadratic pump curve with power limit constraint.
- *
- * At Q=0: Δp = p_max (zero-flow head, max possible delivery)
- * At higher Q: Δp follows quadratic curve Δp = p_max·(1-(Q/Q_rated)²)
- * Power constraint: P_hydraulic = Δp·Q ≤ P_max → Δp ≤ P_max/Q
- *
- * Example: 40W pump with 6m max head
- *   - p_max ≈ 60,000 Pa (6m ≈ 0.6 bar)
- *   - Q_rated = P_max / p_max ≈ 0.00067 m³/s ≈ 2.4 l/min ≈ 0.144 m³/h
- *   - At 1.5 m³/h (25× rated): power limit forces Δp ≈ 26,700 Pa ≈ 2.67 bar ≈ 2.7 m head
+ * Physical pump maximum delivery head at a given flow (quadratic curve + power limit).
+ * Independent of operating mode – usable as envelope for any mode.
  */
-function pumpCurveDeliveryHead(pumpData: PumpData, flowM3h: number): number {
-  if (pumpData.mode !== 'efficiency-curve') return 0;
-
-  const p_max_Pa = pumpData.maxHead * 10000; // 1 m water column ≈ 10,000 Pa
-  const Q_m3s = flowM3h / 3600; // convert m³/h to m³/s
-
-  // Rated flow at max power and max head: Q_rated = P_max / p_max
-  const Q_rated_m3s = pumpData.maxPower / p_max_Pa; // maxPower [W] = [Pa·m³/s]
-
-  // Quadratic pump curve (typical for centrifugal pumps):
-  // Δp = p_max · (1 - (Q / Q_rated)²)
-  // This curve naturally transitions from p_max at Q=0 to 0 at Q=Q_rated·√2
+export function pumpPhysicalMaxHead(maxHead_m: number, maxPower_W: number, flowM3h: number): number {
+  const p_max_Pa = maxHead_m * 10000;
+  const Q_m3s = flowM3h / 3600;
+  const Q_rated_m3s = maxPower_W / p_max_Pa;
   const quadraticHead = p_max_Pa * Math.max(0, 1 - Math.pow(Q_m3s / Q_rated_m3s, 2));
-
-  // Power limit constraint: P_hydr = Δp·Q ≤ P_max
-  // Rearranged: Δp ≤ P_max / Q
-  // Avoid division by zero for very small flows
-  const powerLimitHead = flowM3h > 0.0001 ? (pumpData.maxPower / Q_m3s) : p_max_Pa;
-
-  // The effective head is the minimum of both constraints
-  // (the pump can only deliver what the curve and power limit allow)
+  const powerLimitHead = flowM3h > 0.0001 ? (maxPower_W / Q_m3s) : p_max_Pa;
   return Math.min(quadraticHead, powerLimitHead);
 }
 
-// ── Pump operating point solver ──────────────────────────────────────────────
+function pumpCurveDeliveryHead(pumpData: PumpData, flowM3h: number): number {
+  if (pumpData.mode !== 'efficiency-curve') return 0;
+  return pumpPhysicalMaxHead(pumpData.maxHead, pumpData.maxPower, flowM3h);
+}
 
-/**
- * Solve operating point for efficiency-curve mode using fixpoint iteration.
- * The pump curve Δp = f(Q) must intersect with the system curve Q = √(Δp/R).
- *
- * Iteration: Q_new = √(f(Q_old) / R_system)
- * This converges to the equilibrium where pump and system match.
- */
+// ── Pump operating point solvers ─────────────────────────────────────────────
+
+/** Efficiency-curve mode: iterative fixpoint to find curve ∩ system intersection. */
 function solvePumpOperatingPoint(pumpData: PumpData, R_system: number): { Q_m3s: number; pumpPressure: number } {
   const p_max_Pa = pumpData.maxHead * 10000;
   const Q_rated_m3s = pumpData.maxPower / p_max_Pa;
-
-  let Q = Q_rated_m3s; // initial guess [m³/s]
-
-  // Fixpoint iteration: Q_new = √(pumpCurveDeliveryHead(Q) / R_system)
+  let Q = Q_rated_m3s;
   for (let iter = 0; iter < 50; iter++) {
-    const p_available = pumpCurveDeliveryHead(pumpData, Q * 3600); // convert to m³/h
+    const p_available = pumpCurveDeliveryHead(pumpData, Q * 3600);
     const Q_new = Math.sqrt(Math.max(0, p_available / R_system));
-
-    // Check convergence (relative tolerance)
-    if (Math.abs(Q_new - Q) < Math.max(1e-10, 1e-6 * Q)) {
-      return { Q_m3s: Q_new, pumpPressure: p_available };
-    }
-
+    if (Math.abs(Q_new - Q) < Math.max(1e-10, 1e-6 * Q)) return { Q_m3s: Q_new, pumpPressure: p_available };
     Q = Q_new;
   }
+  return { Q_m3s: Q, pumpPressure: pumpCurveDeliveryHead(pumpData, Q * 3600) };
+}
 
-  // Return best estimate after max iterations
-  const finalP = pumpCurveDeliveryHead(pumpData, Q * 3600);
-  return { Q_m3s: Q, pumpPressure: finalP };
+/**
+ * Proportionaldruck: Δp = p_max × (0.5 + 0.5 × min(Q/Q_design, 1))
+ * Optionally limited by the physical pump curve (when maxHead/maxPower are set).
+ * Iterative solution since Δp depends on Q which depends on Δp.
+ */
+export function solvePropPressureOperatingPoint(
+  maxHead_Pa: number,
+  Q_design_m3s: number,
+  R_system: number,
+  envelopeMaxHead_m = 0,
+  envelopeMaxPower_W = 0
+): { Q_m3s: number; pumpPressure: number } {
+  const useEnvelope = envelopeMaxHead_m > 0 && envelopeMaxPower_W > 0;
+  let Q = Math.min(Q_design_m3s * 0.5, Math.sqrt(maxHead_Pa / Math.max(1, R_system)));
+  for (let iter = 0; iter < 60; iter++) {
+    const qRatio = Math.min(1, Q / Math.max(1e-9, Q_design_m3s));
+    const Dp_set = maxHead_Pa * (0.5 + 0.5 * qRatio);
+    const Dp_env = useEnvelope ? pumpPhysicalMaxHead(envelopeMaxHead_m, envelopeMaxPower_W, Q * 3600) : Infinity;
+    const Dp = Math.min(Dp_set, Dp_env);
+    const Q_new = Math.sqrt(Math.max(0, Dp / R_system));
+    if (Math.abs(Q_new - Q) < 1e-9) { Q = Q_new; break; }
+    Q = 0.5 * Q + 0.5 * Q_new;
+  }
+  const qRatio = Math.min(1, Q / Math.max(1e-9, Q_design_m3s));
+  const Dp_set = maxHead_Pa * (0.5 + 0.5 * qRatio);
+  const Dp_env = useEnvelope ? pumpPhysicalMaxHead(envelopeMaxHead_m, envelopeMaxPower_W, Q * 3600) : Infinity;
+  return { Q_m3s: Q, pumpPressure: Math.min(Dp_set, Dp_env) };
 }
 
 // ── Resistance / capacity formulas ────────────────────────────────────────────
@@ -157,9 +150,20 @@ function buildSubtree(
     const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
     return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
   }
+  if (node.type === 'flow-bypass') {
+    const d = node.data as FlowBypassData;
+    const pos = valvePos?.get(nodeId) ?? 0;
+    return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
+  }
   if (node.type === 'tee') {
     const teeData = node.data as any;
-    const outEdges = edges.filter(e => e.source === nodeId);
+    // Skip edges whose target is a buffer node – those are return/primary-side pipes
+    // drawn for visual clarity only and must not affect supply-side resistance calculation.
+    const outEdges = edges.filter(e => {
+      if (e.source !== nodeId) return false;
+      const target = nodes.find(n => n.id === e.target);
+      return target?.type !== 'buffer' && target?.type !== 'buffer-source';
+    });
     const branches: Branch[] = [];
     for (const e of outEdges) {
       const d = buildSubtree(e.target, nodes, edges, temps, valvePos, visited);
@@ -169,6 +173,20 @@ function buildSubtree(
       }
     }
     return { kind: 'junction', nodeId, zetaValue: teeData.zetaValue ?? 0, branches };
+  }
+  // buffer (series-return): pass-through inline element, minimal resistance
+  if (node.type === 'buffer' && (node.data as BufferData).topology === 'series-return') {
+    const outEdges = edges.filter(e => e.source === nodeId);
+    const branches: Branch[] = [];
+    for (const e of outEdges) {
+      const d = buildSubtree(e.target, nodes, edges, temps, valvePos, visited);
+      if (d) {
+        const pd = e.data as PipeData;
+        branches.push({ edgeId: e.id, R_pipe: pipeR(pd), capWh: pipeCapWh(pd), downstream: d });
+      }
+    }
+    // Treat as junction with zero zeta (pass-through)
+    return { kind: 'junction', nodeId, zetaValue: 0, branches };
   }
   return null;
 }
@@ -230,14 +248,16 @@ function distributeNode(
     const flowM3h = Q * 3600;
     let returnTemp: number | undefined;
     let heatW: number | undefined;
-    const radNode = s.allNodes.find(n => n.id === node.nodeId);
-    if (radNode) {
-      const d = radNode.data as RadiatorData;
+    // Only compute heat/return for actual radiator nodes; bypasses pass water through
+    const leafNode = s.allNodes.find(n => n.id === node.nodeId);
+    if (leafNode?.type === 'radiator') {
+      const d = leafNode.data as RadiatorData;
       const roomTemp = s.radiatorTemps.get(node.nodeId) ?? d.roomStartTemp;
       const heat = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower);
       returnTemp = heat.returnTemp;
       heatW = heat.heatW;
     }
+    returnTemp ??= s.supplyTemp; // bypass / unknown: adiabatic pass-through
     s.radiatorFlows.push({
       nodeId: node.nodeId,
       flowM3h,
@@ -260,18 +280,36 @@ export function solveHydraulics(
   nodes: HydraNode[],
   edges: PipeEdgeData[],
   radiatorTemps: Map<string, number>,
-  options?: { supplyTemp?: number; valvePositions?: Map<string, number> }
+  options?: {
+    supplyTemp?: number;
+    valvePositions?: Map<string, number>;
+    generatorFlow?: number; // m³/h – used when heat-generator acts as circuit pump
+  }
 ): HydraulicResult {
   const supplyTemp = options?.supplyTemp ?? 70;
 
-  const pump = nodes.find(n => n.type === 'pump');
-  if (!pump) return empty('Keine Pumpe im Netz');
+  // Identify heat-generator and parallel buffer for primary circuit filtering
+  const generatorNode = nodes.find(n => n.type === 'heat-generator');
+  const parallelBuffer = nodes.find(n => n.type === 'buffer' && (n.data as BufferData).topology === 'parallel');
 
-  const pumpOutEdge = edges.find(e => e.source === pump.id);
+  // Filter primary circuit edges (generator ↔ parallel buffer)
+  const workEdges = (generatorNode && parallelBuffer)
+    ? edges.filter(e =>
+        !((e.source === generatorNode.id && e.target === parallelBuffer.id) ||
+          (e.source === parallelBuffer.id && e.target === generatorNode.id))
+      )
+    : edges;
+
+  // Determine pump root: prefer explicit pump, fall back to heat-generator
+  const pump = nodes.find(n => n.type === 'pump');
+  const pumpRoot = pump ?? generatorNode ?? null;
+  if (!pumpRoot) return empty('Keine Pumpe im Netz');
+
+  const pumpOutEdge = workEdges.find(e => e.source === pumpRoot.id);
   if (!pumpOutEdge) return empty('Pumpe nicht verbunden');
 
   const downstream = buildSubtree(
-    pumpOutEdge.target, nodes, edges, radiatorTemps,
+    pumpOutEdge.target, nodes, workEdges, radiatorTemps,
     options?.valvePositions, new Set()
   );
   if (!downstream) return empty('Unvollständiges Rohrnetz (Junction ohne Abgänge?)');
@@ -280,20 +318,74 @@ export function solveHydraulics(
   const R_main = pipeR(mainPd);
   const mainCap = pipeCapWh(mainPd);
   const R_system = R_main + nodeR(downstream);
-  const pumpData = pump.data as PumpData;
 
   let Q_total: number, pumpPressure: number;
-  if (pumpData.mode === 'constant-pressure') {
-    pumpPressure = pumpData.constantPressure;
-    Q_total = Math.sqrt(Math.max(0, pumpPressure / R_system));
-  } else if (pumpData.mode === 'constant-flow') {
-    Q_total = pumpData.constantFlow / 3600;
-    pumpPressure = R_system * Q_total * Q_total;
+  if (pump) {
+    const pd = pump.data as PumpData;
+    const envelopeEnabled = !!(pd.applyCurveLimit);
+    if (pd.mode === 'constant-pressure') {
+      const desiredP = pd.constantPressure;
+      Q_total = Math.sqrt(Math.max(0, desiredP / R_system));
+      if (envelopeEnabled) {
+        const envP = pumpPhysicalMaxHead(pd.maxHead, pd.maxPower, Q_total * 3600);
+        if (envP < desiredP) {
+          const op = solvePumpOperatingPoint(pd, R_system);
+          Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
+        } else { pumpPressure = desiredP; }
+      } else { pumpPressure = desiredP; }
+    } else if (pd.mode === 'constant-flow') {
+      Q_total = pd.constantFlow / 3600;
+      const desiredP = R_system * Q_total * Q_total;
+      if (envelopeEnabled) {
+        const envP = pumpPhysicalMaxHead(pd.maxHead, pd.maxPower, pd.constantFlow);
+        if (envP < desiredP) {
+          const op = solvePumpOperatingPoint(pd, R_system);
+          Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
+        } else { pumpPressure = desiredP; }
+      } else { pumpPressure = desiredP; }
+    } else if (pd.mode === 'proportional-pressure') {
+      const maxP = pd.maxHead * 10000;
+      const Q_design = pd.constantFlow / 3600;
+      const op = solvePropPressureOperatingPoint(
+        maxP, Q_design, R_system,
+        envelopeEnabled ? pd.maxHead : 0,
+        envelopeEnabled ? pd.maxPower : 0
+      );
+      Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
+    } else {
+      // efficiency-curve: curve IS the operating mode
+      const result = solvePumpOperatingPoint(pd, R_system);
+      Q_total = result.Q_m3s; pumpPressure = result.pumpPressure;
+    }
   } else {
-    // efficiency-curve mode: solve operating point with pump characteristic curve
-    const result = solvePumpOperatingPoint(pumpData, R_system);
-    Q_total = result.Q_m3s;
-    pumpPressure = result.pumpPressure;
+    // heat-generator as pump
+    const gd = generatorNode?.data as any;
+    const pumpMode = gd?.pumpMode as string | undefined;
+    if (pumpMode === 'constant-pressure') {
+      const pressurePa = (gd?.pumpConstantPressure as number) ?? (gd?.pumpMaxHead as number ?? 3) * 10000;
+      pumpPressure = pressurePa;
+      Q_total = Math.sqrt(Math.max(0, pumpPressure / R_system));
+      if (gd?.pumpApplyCurveLimit && gd?.pumpMaxHead && gd?.pumpMaxPower) {
+        const envP = pumpPhysicalMaxHead(gd.pumpMaxHead as number, gd.pumpMaxPower as number, Q_total * 3600);
+        if (envP < pressurePa) {
+          Q_total = Math.sqrt(Math.max(0, envP / R_system));
+          pumpPressure = envP;
+        }
+      }
+    } else if (pumpMode === 'proportional-pressure') {
+      const maxP = ((gd?.pumpMaxHead as number) ?? 3) * 10000;
+      const Q_design = ((gd?.pumpMaxFlow as number) ?? 1) / 3600;
+      const op = solvePropPressureOperatingPoint(
+        maxP, Q_design, R_system,
+        gd?.pumpApplyCurveLimit ? (gd.pumpMaxHead as number) : 0,
+        gd?.pumpApplyCurveLimit ? (gd.pumpMaxPower as number) : 0
+      );
+      Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
+    } else {
+      const genDefaultFlow = (gd?.pumpConstantFlow as number) ?? 0.5;
+      Q_total = (options?.generatorFlow ?? genDefaultFlow) / 3600;
+      pumpPressure = R_system * Q_total * Q_total;
+    }
   }
 
   const s: SolveState = {
@@ -309,11 +401,11 @@ export function solveHydraulics(
   const dpMain = R_main * Q_total * Q_total;
   s.edgeFlows.set(pumpOutEdge.id, Q_total * 3600);
   s.edgePressureDrops.set(pumpOutEdge.id, dpMain);
-  s.nodePressures.set(pump.id, pumpPressure);
+  s.nodePressures.set(pumpRoot.id, pumpPressure);
   s.nodePressures.set(downstream.nodeId, Math.max(0, pumpPressure - dpMain));
 
   // Source-to-pump edge: display only, not part of R_system
-  const sourceEdge = edges.find(e => e.target === pump.id);
+  const sourceEdge = workEdges.find(e => e.target === pumpRoot.id);
   if (sourceEdge) {
     s.edgeFlows.set(sourceEdge.id, Q_total * 3600);
     s.edgePressureDrops.set(sourceEdge.id, pipeR(sourceEdge.data as PipeData) * Q_total * Q_total);
@@ -325,8 +417,8 @@ export function solveHydraulics(
   const nodeReturnTemps = new Map<string, number>();
   const circuitReturnTemp = computeReturnTemps(downstream, s.radiatorFlows, s.edgeFlows, nodeReturnTemps);
   if (circuitReturnTemp != null) {
-    nodeReturnTemps.set(pump.id, circuitReturnTemp);
-    const srcEdge = edges.find(e => e.target === pump.id);
+    nodeReturnTemps.set(pumpRoot.id, circuitReturnTemp);
+    const srcEdge = workEdges.find(e => e.target === pumpRoot.id);
     if (srcEdge) nodeReturnTemps.set(srcEdge.source, circuitReturnTemp);
   }
 

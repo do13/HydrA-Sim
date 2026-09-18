@@ -9,13 +9,14 @@ export type SourceData = Record<string, unknown> & {
 
 export type PumpData = Record<string, unknown> & {
   label: string;
-  description?: string; // optional description shown in properties panel
-  mode: 'constant-pressure' | 'constant-flow' | 'efficiency-curve';
-  constantPressure: number; // Pa (used in constant-pressure mode)
-  constantFlow: number; // m³/h (used in constant-flow mode)
-  // Efficiency curve mode (high-efficiency pump characteristic)
-  maxHead: number; // m (max. delivery head at Q=0, e.g. 6m)
-  maxPower: number; // W (max. electrical power, e.g. 40W)
+  description?: string;
+  mode: 'constant-pressure' | 'constant-flow' | 'proportional-pressure' | 'efficiency-curve';
+  constantPressure: number; // Pa
+  constantFlow: number;     // m³/h (also used as design flow for proportional-pressure)
+  // Physical pump characteristic – quadratic curve + power limit
+  maxHead: number;          // m (max head at Q=0; setpoint for proportional-pressure)
+  maxPower: number;         // W (max electrical power)
+  applyCurveLimit?: boolean; // when true, curve limits constant modes as an envelope
 };
 
 export type TeeData = Record<string, unknown> & {
@@ -60,47 +61,114 @@ export type PipeData = Record<string, unknown> & {
   zetaValue?: number; // local resistance coefficient (dimensionless), e.g. for fittings
 };
 
-/** Parallel buffer storage + heat generator (replaces SourceNode in Phase 5) */
+/** Legacy: Parallel buffer storage + heat generator combined (kept for migration) */
 export type BufferSourceData = Record<string, unknown> & {
   label: string;
-  description?: string; // optional description shown in properties panel
-  // Generator
+  description?: string;
   generatorMode: 'constant' | 'on-off';
-  generatorPower: number;    // W (constant output or max power in on-off mode)
-  generatorMinPower: number; // W (lower modulation limit, 0 = hard on-off)
-  generatorOnTemp: number;   // °C: turn ON if buffer top < this (on-off mode)
-  generatorOffTemp: number;  // °C: turn OFF if buffer top > this (on-off mode)
-  // Primary pump (drives heat generator → buffer)
-  primaryFlow: number;       // m³/h
-  // Buffer
-  bufferVolume: number;      // L
-  bufferLayers: number;      // number of discrete layers (default 10)
-  bufferInitTemp: number;    // °C (initial uniform temperature)
-  bufferHeatLoss: number;    // W/K (total loss to ambient, distributed across layers)
-  turbulenceFactor: number;  // α_turb for effective diffusivity (0.01–0.05)
+  generatorPower: number;
+  generatorMinPower: number;
+  generatorOnTemp: number;
+  generatorOffTemp: number;
+  primaryFlow: number;
+  bufferVolume: number;
+  bufferLayers: number;
+  bufferInitTemp: number;
+  bufferHeatLoss: number;
+  turbulenceFactor: number;
+};
+
+// ── Phase 13: New types ──────────────────────────────────────────────────────
+
+/** Lockout period for heat generator (no power output during this time) */
+export type LockoutPeriod = {
+  startTime: number; // seconds
+  endTime: number;   // seconds
+};
+
+/** Temperature sensor reference for generator control */
+export type GeneratorSensor =
+  | { type: 'buffer-layer'; layerIndex: number }   // 0 = bottom, N-1 = top
+  | { type: 'node'; nodeId: string }               // return temperature (RL) at a network node
+  | { type: 'node-supply'; nodeId: string };       // supply temperature (VL) at a network node
+
+/** Standalone heat generator node (decoupled from buffer) */
+export type HeatGeneratorData = Record<string, unknown> & {
+  label: string;
+  description?: string;
+  mode: 'variable' | 'on-off' | 'constant';
+  maxPower: number;         // W
+  minPower: number;         // W (lower modulation limit; 0 = hard on/off)
+  // Variable mode: proportional controller to target temperature
+  targetTemp: number;       // °C
+  proportionalBand: number; // K (full range 0→maxPower, defines Kp)
+  integralTime: number;     // s (integral time Ti; 0 = pure P control)
+  sensor: GeneratorSensor;
+  // On-off mode
+  onTemp: number;           // °C (turn on when sensor < onTemp)
+  offTemp: number;          // °C (turn off when sensor > offTemp)
+  // Primary pump
+  pumpMode: 'proportional' | 'constant' | 'constant-pressure' | 'proportional-pressure' | 'follow-secondary';
+  pumpMinFlow: number;         // m³/h (at minPower, proportional mode)
+  pumpMaxFlow: number;         // m³/h (at maxPower, proportional mode; design flow for prop-pressure)
+  pumpConstantFlow: number;    // m³/h (constant mode)
+  pumpConstantPressure?: number; // Pa (constant-pressure mode; defaults to pumpMaxHead×10000)
+  pumpMaxHead?: number;        // m (max head for pressure modes and envelope)
+  pumpMaxPower?: number;       // W (max power for envelope)
+  pumpApplyCurveLimit?: boolean; // envelope on/off
+  lockoutPeriods: LockoutPeriod[];
+};
+
+/** Buffer storage node (topology: 4-port parallel or 2-port series-return) */
+export type BufferData = Record<string, unknown> & {
+  label: string;
+  description?: string;
+  topology: 'parallel' | 'series-return';
+  bufferVolume: number;    // L
+  bufferLayers: number;
+  bufferInitTemp: number;  // °C
+  bufferHeatLoss: number;  // W/K
+  turbulenceFactor: number;
+};
+
+/** Minimum-flow bypass valve (Überströmventil) */
+export type FlowBypassData = Record<string, unknown> & {
+  label: string;
+  description?: string;
+  minFlow: number;          // m³/h – opens when circuit flow drops below this
+  kVs: number;              // m³/h – valve flow coefficient at fully open
+  proportionalBand: number; // m³/h – proportional zone below minFlow
 };
 
 // Typed React Flow node/edge aliases
-export type SourceNodeT = Node<SourceData, 'source'>;
-export type PumpNodeT = Node<PumpData, 'pump'>;
-export type TeeNodeT = Node<TeeData, 'tee'>;
-export type RadiatorNodeT = Node<RadiatorData, 'radiator'>;
-export type BufferSourceNodeT = Node<BufferSourceData, 'buffer-source'>;
-export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT | BufferSourceNodeT;
+export type SourceNodeT       = Node<SourceData,        'source'>;
+export type PumpNodeT         = Node<PumpData,           'pump'>;
+export type TeeNodeT          = Node<TeeData,            'tee'>;
+export type RadiatorNodeT     = Node<RadiatorData,       'radiator'>;
+export type BufferSourceNodeT = Node<BufferSourceData,   'buffer-source'>; // legacy
+export type HeatGeneratorNodeT = Node<HeatGeneratorData, 'heat-generator'>;
+export type BufferNodeT        = Node<BufferData,        'buffer'>;
+export type FlowBypassNodeT    = Node<FlowBypassData,    'flow-bypass'>;
+
+export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT
+                      | BufferSourceNodeT
+                      | HeatGeneratorNodeT | BufferNodeT | FlowBypassNodeT;
 export type PipeEdgeData = Edge<PipeData>;
 
-export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator' | 'buffer-source';
+export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator' | 'buffer-source'
+                           | 'heat-generator' | 'buffer' | 'flow-bypass';
 
 export interface GlobalParams {
   outsideTemp: number; // °C
   simDuration: number; // seconds
   timeStep: number; // seconds
   valveActuatorTime: number; // seconds for full valve travel (0 = instant)
+  designSupplyTemp: number; // °C – target VL temperature used for static hydraulic display (no heat source)
   // kVs auto-calculation constraints
-  kvsMaxDpRadiator: number; // Pa – max valve+pipe ΔP at design point (prevents too-small kVs)
-  kvsMaxFlowRadiator: number; // m³/h – max flow at 100% open (prevents too-large kVs)
-  kvsMinSpread: number; // K – min supply-return spread at 100% open (prevents too-large kVs)
-  externalHeatSources: ExternalHeatSource[]; // List of external heat sources
+  kvsMaxDpRadiator: number; // Pa
+  kvsMaxFlowRadiator: number; // m³/h
+  kvsMinSpread: number; // K
+  externalHeatSources: ExternalHeatSource[];
 }
 
 let _idCounter = Date.now();
@@ -143,7 +211,7 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
       return {
         id, type: 'buffer-source' as const, position,
         data: {
-          label: 'Pufferspeicher',
+          label: 'Pufferspeicher (Legacy)',
           generatorMode: 'on-off',
           generatorPower: 8000,
           generatorMinPower: 2000,
@@ -156,6 +224,50 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           bufferHeatLoss: 5,
           turbulenceFactor: 0.02,
         },
+      };
+    case 'heat-generator':
+      return {
+        id, type: 'heat-generator' as const, position,
+        data: {
+          label: 'Wärmeerzeuger',
+          mode: 'on-off',
+          maxPower: 8000,
+          minPower: 0,
+          targetTemp: 65,
+          proportionalBand: 5,
+          integralTime: 120,
+          sensor: { type: 'buffer-layer', layerIndex: 9 },
+          onTemp: 55,
+          offTemp: 65,
+          pumpMode: 'constant',
+          pumpMinFlow: 0.3,
+          pumpMaxFlow: 1.0,
+          pumpConstantFlow: 0.6,
+          lockoutPeriods: [],
+        } as HeatGeneratorData,
+      };
+    case 'buffer':
+      return {
+        id, type: 'buffer' as const, position,
+        data: {
+          label: 'Pufferspeicher',
+          topology: 'parallel',
+          bufferVolume: 300,
+          bufferLayers: 10,
+          bufferInitTemp: 40,
+          bufferHeatLoss: 5,
+          turbulenceFactor: 0.02,
+        } as BufferData,
+      };
+    case 'flow-bypass':
+      return {
+        id, type: 'flow-bypass' as const, position,
+        data: {
+          label: 'Überströmventil',
+          minFlow: 0.3,
+          kVs: 1.0,
+          proportionalBand: 0.1,
+        } as FlowBypassData,
       };
   }
 }
