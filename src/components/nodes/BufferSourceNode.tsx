@@ -63,56 +63,31 @@ export function BufferNode({ data, selected }: NodeProps<BufferNodeT>) {
       </div>
 
       {isParallel ? (
-        // ── 4-port parallel ─────────────────────────────────────────────────
+        // ── 4-port parallel – ALL handles type="source" for draggability ─────
         <>
-          {/* Primary top (left, upper) */}
-          <Handle id="prim-top-in"    type="target" position={Position.Left}
-            style={{ top: '25%', background: '#ea580c', width: 9, height: 9 }}
-            title="Primärvorlauf ein (heiß vom Erzeuger)" />
-          <Handle id="prim-top-out"   type="source" position={Position.Left}
-            style={{ top: '25%', background: '#fed7aa', width: 7, height: 7, marginLeft: 2 }}
-            title="Primärvorlauf aus" />
-
-          {/* Primary bottom (left, lower) */}
-          <Handle id="prim-bot-in"    type="target" position={Position.Left}
-            style={{ top: '75%', background: '#3b82f6', width: 9, height: 9 }}
-            title="Primärrücklauf ein" />
-          <Handle id="prim-bot-out"   type="source" position={Position.Left}
-            style={{ top: '75%', background: '#93c5fd', width: 7, height: 7, marginLeft: 2 }}
-            title="Primärrücklauf aus (kalt zum Erzeuger)" />
-
-          {/* Secondary top (right, upper) */}
-          <Handle id="sec-top-out"    type="source" position={Position.Right}
-            style={{ top: '25%', background: '#ea580c', width: 9, height: 9 }}
-            title="Sekundärvorlauf aus (heiß → Heizkreis)" />
-          <Handle id="sec-top-in"     type="target" position={Position.Right}
-            style={{ top: '25%', background: '#fed7aa', width: 7, height: 7, marginRight: 2 }}
-            title="Sekundärvorlauf ein" />
-
-          {/* Secondary bottom (right, lower) */}
-          <Handle id="sec-bot-in"     type="target" position={Position.Right}
-            style={{ top: '75%', background: '#3b82f6', width: 9, height: 9 }}
-            title="Sekundärrücklauf ein (kalt ← Heizkreis)" />
-          <Handle id="sec-bot-out"    type="source" position={Position.Right}
-            style={{ top: '75%', background: '#93c5fd', width: 7, height: 7, marginRight: 2 }}
-            title="Sekundärrücklauf aus" />
+          <Handle id="prim-top" type="source" position={Position.Left}
+            style={{ top: '25%', background: '#ea580c', width: 13, height: 13 }}
+            title="Primärvorlauf (VL Erzeuger, heiß) – verbinden mit Generator hot-out" />
+          <Handle id="prim-bot" type="source" position={Position.Left}
+            style={{ top: '75%', background: '#3b82f6', width: 13, height: 13 }}
+            title="Primärrücklauf (RL Erzeuger, kalt) – verbinden mit Generator cold-in" />
+          <Handle id="sec-top" type="source" position={Position.Right}
+            style={{ top: '25%', background: '#ea580c', width: 13, height: 13 }}
+            title="Sekundärvorlauf (VL Heizkreis, heiß) – verbinden mit Pumpe/Junction" />
+          <Handle id="sec-bot" type="source" position={Position.Right}
+            style={{ top: '75%', background: '#3b82f6', width: 13, height: 13 }}
+            title="Sekundärrücklauf (RL Heizkreis, kalt) – optional, Simulation ist implizit" />
         </>
       ) : (
-        // ── 2-port series-return ─────────────────────────────────────────────
+        // ── 2-port series-return – centered handles, both type="source" ───────
+        // Flow direction: Heizkreis-RL → [in/left] → Puffer → [out/right] → Generator cold-in
         <>
-          <Handle id="in-target"  type="target" position={Position.Left}
-            style={{ background: '#3b82f6', width: 10, height: 10 }}
-            title="Eingang (kalt, vom Heizkreisrücklauf)" />
-          <Handle id="in-source"  type="source" position={Position.Left}
-            style={{ background: '#93c5fd', width: 8, height: 8, marginLeft: 2 }}
-            title="Eingang" />
-
-          <Handle id="out-source" type="source" position={Position.Right}
-            style={{ background: '#ea580c', width: 10, height: 10 }}
-            title="Ausgang (etwas wärmer, zum Generator-Eingang)" />
-          <Handle id="out-target" type="target" position={Position.Right}
-            style={{ background: '#fed7aa', width: 8, height: 8, marginRight: 2 }}
-            title="Ausgang" />
+          <Handle id="in" type="source" position={Position.Left}
+            style={{ background: '#3b82f6', width: 13, height: 13 }}
+            title="Eingang – Heizkreis-Rücklauf (kalt). Kann unverbunden bleiben." />
+          <Handle id="out" type="source" position={Position.Right}
+            style={{ background: '#ea580c', width: 13, height: 13 }}
+            title="Ausgang – zum Generator cold-in (leicht erwärmt)" />
         </>
       )}
     </div>

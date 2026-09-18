@@ -3,8 +3,11 @@ import {
   Legend, ResponsiveContainer, ReferenceLine, ComposedChart,
   ReferenceArea,
 } from 'recharts';
+import { useState } from 'react';
 import type { SimulationResult } from '../engine/simulation';
+import type { HydraNode, GlobalParams } from '../types';
 import { exportSimulationCSV } from '../utils/export';
+import { EnergyReport } from './EnergyReport';
 
 const PALETTE = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b', '#8b5cf6', '#06b6d4', '#ec4899'];
 
@@ -14,6 +17,8 @@ interface ChartsProps {
   selectedTimeIdx: number | null;
   onTimeSelect: (idx: number) => void;
   onClose: () => void;
+  nodes?: HydraNode[];
+  globalParams?: GlobalParams;
 }
 
 interface TooltipPayloadItem {
@@ -45,8 +50,9 @@ function HydraTooltip({ active, payload, label, unit }: {
   );
 }
 
-export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClose }: ChartsProps) {
+export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClose, nodes = [], globalParams }: ChartsProps) {
   if (result.length === 0) return null;
+  const [activeTab, setActiveTab] = useState<'charts' | 'energy'>('charts');
 
   const radiators = result[0].radiators.map(r => ({ nodeId: r.nodeId, label: r.label }));
   const bypasses  = result[0].bypasses?.map(b => ({ nodeId: b.nodeId, label: b.label })) ?? [];
@@ -74,15 +80,31 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
     t: +(d.time / 60).toFixed(1),
     ...Object.fromEntries(d.radiators.map(r => [r.nodeId, +r.heatW.toFixed(1)])),
   }));
-  const bufData = hasBuffer ? visible.map(d => ({
-    t: +(d.time / 60).toFixed(1),
-    top: +(d.buffer!.topTemp.toFixed(1)),
-    bot: +(d.buffer!.bottomTemp.toFixed(1)),
-    gen: +(d.buffer!.generatorPowerW / 1000).toFixed(2),
-    pct: +(d.buffer!.generatorPowerPercent ?? 0).toFixed(1),
-    sensor: d.buffer!.sensorTemp != null ? +d.buffer!.sensorTemp.toFixed(1) : undefined,
-    locked: d.buffer!.lockoutActive ? 1 : 0,
-  })) : [];
+  const bufData = hasBuffer ? visible.map(d => {
+    // Compute circuit return temperature as flow-weighted average of radiator returns
+    const totalQ = d.radiators.reduce((s, r) => s + r.flowM3h, 0);
+    const rl = totalQ > 1e-9
+      ? d.radiators.reduce((s, r) => s + r.returnTemp * r.flowM3h, 0) / totalQ
+      : (d.buffer?.sensorTemp ?? 0);
+    return {
+      t: +(d.time / 60).toFixed(1),
+      top: +(d.buffer!.topTemp.toFixed(1)),
+      bot: +(d.buffer!.bottomTemp.toFixed(1)),
+      gen: +(d.buffer!.generatorPowerW / 1000).toFixed(2),
+      pct: +(d.buffer!.generatorPowerPercent ?? 0).toFixed(1),
+      sensor: d.buffer!.sensorTemp != null ? +d.buffer!.sensorTemp.toFixed(1) : undefined,
+      rl: +rl.toFixed(1),
+      locked: d.buffer!.lockoutActive ? 1 : 0,
+    };
+  }) : [];
+
+  // Buffer layer temperature data (one key per layer index l0…lN-1)
+  const nBufferLayers = hasBuffer ? (result[0].buffer!.layerTemps?.length ?? 0) : 0;
+  const layerData = nBufferLayers > 0 ? visible.map(d => {
+    const obj: Record<string, number> = { t: +(d.time / 60).toFixed(1) };
+    (d.buffer!.layerTemps ?? []).forEach((T, i) => { obj[`l${i}`] = +T.toFixed(1); });
+    return obj;
+  }) : [];
 
   // Compute lockout reference areas (contiguous locked segments)
   const lockoutAreas: { t1: number; t2: number }[] = [];
@@ -111,6 +133,15 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
     <div className="bg-white border-t border-gray-200 shrink-0" style={{ height: 342 }}>
       <div className="flex items-center px-4 py-1.5 border-b border-gray-100 bg-gray-50 gap-3">
         <span className="text-sm font-semibold text-gray-700">Simulationsergebnisse</span>
+        {/* Tab buttons */}
+        <button
+          className={`text-xs px-2 py-0.5 rounded transition-colors ${activeTab === 'charts' ? 'bg-indigo-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-600'}`}
+          onClick={() => setActiveTab('charts')}
+        >Diagramme</button>
+        <button
+          className={`text-xs px-2 py-0.5 rounded transition-colors ${activeTab === 'energy' ? 'bg-indigo-600 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-600'}`}
+          onClick={() => setActiveTab('energy')}
+        >Energie</button>
         <span className="text-xs text-gray-400">
           {result.length} Schritte · {(result[result.length - 1].time / 3600).toFixed(2)} h
         </span>
@@ -134,40 +165,49 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
         <button onClick={onClose} className="ml-auto text-gray-400 hover:text-gray-600">✕</button>
       </div>
 
-      {/* Timeline slider */}
-      <div className="flex items-center gap-2 px-3 py-1 border-b border-gray-100 bg-gray-50/60">
-        <span className="text-xs text-gray-400 shrink-0 w-8">0</span>
-        <input
-          type="range"
-          min={0}
-          max={result.length - 1}
-          value={selectedTimeIdx ?? 0}
-          onChange={e => onTimeSelect(parseInt(e.target.value))}
-          className="flex-1 accent-indigo-500"
-          style={{ height: 4 }}
-        />
-        <span className="text-xs text-gray-400 shrink-0 w-12 text-right">
-          {(result[result.length - 1].time / 60).toFixed(0)} min
-        </span>
-      </div>
+      {activeTab === 'energy' && globalParams ? (
+        <div style={{ height: 268 }}>
+          <EnergyReport result={result} nodes={nodes} globalParams={globalParams} />
+        </div>
+      ) : (
+        <>
+          {/* Timeline slider */}
+          <div className="flex items-center gap-2 px-3 py-1 border-b border-gray-100 bg-gray-50/60">
+            <span className="text-xs text-gray-400 shrink-0 w-8">0</span>
+            <input
+              type="range" min={0} max={result.length - 1}
+              value={selectedTimeIdx ?? 0}
+              onChange={e => onTimeSelect(parseInt(e.target.value))}
+              className="flex-1 accent-indigo-500" style={{ height: 4 }}
+            />
+            <span className="text-xs text-gray-400 shrink-0 w-12 text-right">
+              {(result[result.length - 1].time / 60).toFixed(0)} min
+            </span>
+          </div>
 
-      <div className="flex" style={{ height: 268 }}>
-        <ChartPanel title="Raumtemp. (°C)" unit="°C" data={roomData} radiators={radiators}
-          refT={selectedT} onClick={handleClick} />
-        <ChartPanel title="Rücklauftemp. (°C)" unit="°C" data={rlData} radiators={radiators}
-          refT={selectedT} onClick={handleClick} borderLeft />
-        <ChartPanel title="Volumenstrom (m³/h)" unit="m³/h" data={flowData}
-          radiators={radiators} extraNodes={bypasses}
-          refT={selectedT} onClick={handleClick} borderLeft />
-        {hasGenerator ? (
-          <GeneratorChartPanel data={bufData} lockoutAreas={lockoutAreas} refT={selectedT} onClick={handleClick} borderLeft />
-        ) : hasBuffer ? (
-          <BufferChartPanel data={bufData} refT={selectedT} onClick={handleClick} borderLeft />
-        ) : (
-          <ChartPanel title="Wärmeleistung (W)" unit="W" data={heatData} radiators={radiators}
-            refT={selectedT} onClick={handleClick} borderLeft />
-        )}
-      </div>
+          <div className="flex" style={{ height: nBufferLayers > 0 ? 155 : 236 }}>
+            <ChartPanel title="Raumtemp. (°C)" unit="°C" data={roomData} radiators={radiators}
+              refT={selectedT} onClick={handleClick} />
+            <ChartPanel title="Rücklauftemp. (°C)" unit="°C" data={rlData} radiators={radiators}
+              refT={selectedT} onClick={handleClick} borderLeft />
+            <ChartPanel title="Volumenstrom (m³/h)" unit="m³/h" data={flowData}
+              radiators={radiators} extraNodes={bypasses}
+              refT={selectedT} onClick={handleClick} borderLeft />
+            {hasGenerator ? (
+              <GeneratorChartPanel data={bufData} lockoutAreas={lockoutAreas} refT={selectedT} onClick={handleClick} borderLeft />
+            ) : hasBuffer ? (
+              <BufferChartPanel data={bufData} refT={selectedT} onClick={handleClick} borderLeft />
+            ) : (
+              <ChartPanel title="Wärmeleistung (W)" unit="W" data={heatData} radiators={radiators}
+                refT={selectedT} onClick={handleClick} borderLeft />
+            )}
+          </div>
+          {nBufferLayers > 0 && (
+            <BufferLayersChartPanel layerData={layerData} nLayers={nBufferLayers}
+              refT={selectedT} onClick={handleClick} />
+          )}
+        </>
+      )}
     </div>
   );
 }
@@ -234,9 +274,45 @@ function BufferChartPanel({ data, refT, onClick, borderLeft }: {
           <Line type="monotone" dataKey="top" name="oben (°C)" stroke="#ef4444" dot={false} strokeWidth={1.5} isAnimationActive={false} />
           <Line type="monotone" dataKey="bot" name="unten (°C)" stroke="#3b82f6" dot={false} strokeWidth={1.5} isAnimationActive={false} />
           <Line type="monotone" dataKey="gen" name="Gen. (kW)" stroke="#f59e0b" dot={false} strokeWidth={1} strokeDasharray="4 2" isAnimationActive={false} />
-          {refT !== null && (
-            <ReferenceLine x={refT} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="4 2" />
-          )}
+          {refT !== null && <ReferenceLine x={refT} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="4 2" />}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+function BufferLayersChartPanel({ layerData, nLayers, refT, onClick }: {
+  layerData: Record<string, number>[];
+  nLayers: number;
+  refT: number | null;
+  onClick: (data: unknown) => void;
+}) {
+  // Colour gradient from blue (cold, layer 0) to red (hot, layer N-1)
+  const layerColour = (i: number) => {
+    const frac = nLayers > 1 ? i / (nLayers - 1) : 0.5;
+    const r = Math.round(frac * 220 + (1 - frac) * 59);
+    const g = Math.round(frac * 68 + (1 - frac) * 130);
+    const b = Math.round((1 - frac) * 246 + frac * 68);
+    return `rgb(${r},${g},${b})`;
+  };
+  return (
+    <div className="border-t border-gray-100 flex flex-col px-1 pt-0.5 pb-3 overflow-hidden" style={{ height: 75 }}>
+      <div className="text-xs text-gray-500 text-center shrink-0">
+        Pufferschichten °C ({nLayers} Schichten, unten → oben)
+      </div>
+      <ResponsiveContainer width="100%" height="100%">
+        <LineChart data={layerData} margin={{ top: 1, right: 8, left: -14, bottom: 0 }} onClick={onClick}
+          style={{ cursor: 'crosshair' }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+          <XAxis dataKey="t" tick={{ fontSize: 7 }} />
+          <YAxis tick={{ fontSize: 7 }} domain={['auto', 'auto']} />
+          <Tooltip />
+          {Array.from({ length: nLayers }, (_, i) => (
+            <Line key={i} type="monotone" dataKey={`l${i}`}
+              name={i === 0 ? 'Boden' : i === nLayers - 1 ? 'Kopf' : `S${i}`}
+              stroke={layerColour(i)} dot={false} strokeWidth={1} isAnimationActive={false} />
+          ))}
+          {refT !== null && <ReferenceLine x={refT} stroke="#6366f1" strokeWidth={1} strokeDasharray="4 2" />}
         </LineChart>
       </ResponsiveContainer>
     </div>
@@ -244,7 +320,7 @@ function BufferChartPanel({ data, refT, onClick, borderLeft }: {
 }
 
 function GeneratorChartPanel({ data, lockoutAreas, refT, onClick, borderLeft }: {
-  data: { t: number; top: number; bot: number; pct: number; sensor?: number }[];
+  data: { t: number; top: number; bot: number; pct: number; sensor?: number; rl?: number }[];
   lockoutAreas: { t1: number; t2: number }[];
   refT: number | null;
   onClick: (data: unknown) => void;
@@ -268,10 +344,10 @@ function GeneratorChartPanel({ data, lockoutAreas, refT, onClick, borderLeft }: 
           ))}
           <Line yAxisId="left" type="monotone" dataKey="pct" name="Leistung %" stroke="#f97316"
             dot={false} strokeWidth={1.5} isAnimationActive={false} />
-          <Line yAxisId="right" type="monotone" dataKey="top" name="Puffer oben °C" stroke="#ef4444"
-            dot={false} strokeWidth={1} strokeDasharray="3 1" isAnimationActive={false} />
-          <Line yAxisId="right" type="monotone" dataKey="sensor" name="Sensor °C" stroke="#8b5cf6"
-            dot={false} strokeWidth={1} isAnimationActive={false} />
+          <Line yAxisId="right" type="monotone" dataKey="sensor" name="VL °C" stroke="#ef4444"
+            dot={false} strokeWidth={1.5} isAnimationActive={false} />
+          <Line yAxisId="right" type="monotone" dataKey="rl" name="RL °C" stroke="#3b82f6"
+            dot={false} strokeWidth={1.5} strokeDasharray="4 2" isAnimationActive={false} />
           {refT !== null && (
             <ReferenceLine yAxisId="left" x={refT} stroke="#6366f1" strokeWidth={1.5} strokeDasharray="4 2" />
           )}

@@ -61,10 +61,10 @@ export function HeatGeneratorNode({ data, selected, id }: NodeProps<HeatGenerato
         )}
       </div>
 
-      {/* cold-in: receives cold return (left) */}
+      {/* cold-in: receives cold return (left) – all-source so draggable */}
       <Handle
         id="cold-in"
-        type="target"
+        type="source"
         position={Position.Left}
         style={{ top: '65%', background: '#3b82f6', width: 10, height: 10 }}
         title="Kalt-Eingang (Primärrücklauf)"

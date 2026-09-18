@@ -1,0 +1,361 @@
+import type { SimulationResult } from '../engine/simulation';
+import type { HydraNode, RadiatorData, HeatGeneratorData, BufferData, BufferSourceData, GlobalParams } from '../types';
+
+// ── COP / SPF calculation ────────────────────────────────────────────────────
+
+/** Instantaneous COP for an air-to-water heat pump using Carnot with realistic efficiency. */
+function computeCOP(supplyTempC: number, outsideTempC: number): number {
+  const eta = 0.45; // typical seasonal efficiency factor for air-to-water HP
+  const T_cond = supplyTempC + 5 + 273.15;  // condensing temp [K] (+5 K condenser approach)
+  const T_evap = outsideTempC - 5 + 273.15; // evaporating temp [K] (-5 K evaporator approach)
+  if (T_cond <= T_evap + 1) return 1;
+  return Math.max(1, eta * T_cond / (T_cond - T_evap));
+}
+
+// ── Energy report types ──────────────────────────────────────────────────────
+
+export interface RadiatorEnergyRow {
+  nodeId: string;
+  label: string;
+  deliveredWh: number;
+  theoreticalWh: number;  // steady-state demand: roomHeatLoss × (targetTemp − outsideTemp) × hours
+  overheatingWh: number;  // delivered − theoretical (positive = overheated)
+  overheatingPct: number;
+}
+
+export interface GeneratorEnergyRow {
+  label: string;
+  generatedWh: number;
+  spf: number | null; // seasonal performance factor (null if not a heat pump context)
+  avgSupplyTempC: number;
+}
+
+export interface EnergyReport {
+  radiators: RadiatorEnergyRow[];
+  generator: GeneratorEnergyRow | null;
+  bufferLossWh: number | null;       // cumulative heat loss from buffer insulation
+  bufferEnergyDeltaWh: number | null; // stored energy change: positive = buffer gained energy
+  simDurationH: number;
+  outsideTempC: number;
+}
+
+export function computeEnergyReport(
+  result: SimulationResult,
+  nodes: HydraNode[],
+  globalParams: GlobalParams
+): EnergyReport {
+  if (result.length < 2) return { radiators: [], generator: null, bufferLossWh: null, bufferEnergyDeltaWh: null, simDurationH: 0, outsideTempC: globalParams.outsideTemp };
+
+  const simDurationH = result[result.length - 1].time / 3600;
+  const outsideTemp = globalParams.outsideTemp;
+
+  // ── Radiator energy ──────────────────────────────────────────────────────
+  const radNodes = nodes.filter(n => n.type === 'radiator');
+  const deliveredByRad = new Map<string, number>(); // Wh
+  for (const r of result[0].radiators) deliveredByRad.set(r.nodeId, 0);
+
+  for (let i = 1; i < result.length; i++) {
+    const dt_h = (result[i].time - result[i - 1].time) / 3600;
+    for (const r of result[i].radiators) {
+      deliveredByRad.set(r.nodeId, (deliveredByRad.get(r.nodeId) ?? 0) + r.heatW * dt_h);
+    }
+  }
+
+  const radiators: RadiatorEnergyRow[] = radNodes.map(n => {
+    const d = n.data as RadiatorData;
+    const delivered = deliveredByRad.get(n.id) ?? 0;
+    const theoretical = d.roomHeatLoss * Math.max(0, d.targetTemp - outsideTemp) * simDurationH;
+    const overheating = delivered - theoretical;
+    return {
+      nodeId: n.id,
+      label: d.label,
+      deliveredWh: delivered,
+      theoreticalWh: theoretical,
+      overheatingWh: overheating,
+      overheatingPct: theoretical > 0.1 ? (overheating / theoretical) * 100 : 0,
+    };
+  });
+
+  // ── Generator energy + SPF ───────────────────────────────────────────────
+  const genNode = nodes.find(n => n.type === 'heat-generator');
+  const hasGeneratorData = result.some(d => d.buffer?.generatorPowerW !== undefined);
+
+  let generator: GeneratorEnergyRow | null = null;
+  if (hasGeneratorData) {
+    let totalHeatWh = 0;
+    let totalElecWh = 0;
+    let weightedSupply = 0;
+    let weightBase = 0;
+
+    for (let i = 1; i < result.length; i++) {
+      const buf = result[i].buffer;
+      if (!buf) continue;
+      const dt_h = (result[i].time - result[i - 1].time) / 3600;
+      const P = buf.generatorPowerW;
+      const VL = buf.sensorTemp ?? 60;
+      const cop = computeCOP(VL, outsideTemp);
+      totalHeatWh += P * dt_h;
+      totalElecWh += (P / cop) * dt_h;
+      weightedSupply += VL * P * dt_h;
+      weightBase += P * dt_h;
+    }
+
+    const spf = totalElecWh > 0.001 ? totalHeatWh / totalElecWh : null;
+    const avgVL = weightBase > 0.001 ? weightedSupply / weightBase : 0;
+
+    generator = {
+      label: genNode ? (genNode.data as HeatGeneratorData).label : 'Wärmeerzeuger',
+      generatedWh: totalHeatWh,
+      spf,
+      avgSupplyTempC: avgVL,
+    };
+  }
+
+  // ── Buffer heat loss & energy delta ─────────────────────────────────────
+  const bufNode = nodes.find(n => n.type === 'buffer' || n.type === 'buffer-source');
+  let bufferLossWh: number | null = null;
+  let bufferEnergyDeltaWh: number | null = null;
+
+  if (bufNode && result[0].buffer) {
+    const bufData = bufNode.data as (BufferData | BufferSourceData);
+    const heatLossUA = (bufData as any).bufferHeatLoss ?? 5; // W/K
+    const bufVolumeM3 = ((bufData as any).bufferVolume ?? 200) / 1000; // L → m³
+    const RHO_CP = 975 * 4180; // J/(m³·K)
+    const ambientTemp = outsideTemp + 20; // indoor buffer location
+
+    let totalLossWh = 0;
+    let energyInitJ = 0, energyFinalJ = 0;
+
+    const first = result[0].buffer;
+    const last  = result[result.length - 1].buffer;
+
+    if (first?.layerTemps && last?.layerTemps) {
+      const nLayers = first.layerTemps.length;
+      const V_layer = bufVolumeM3 / nLayers;
+      first.layerTemps.forEach(T => { energyInitJ  += T * V_layer * RHO_CP; });
+      last.layerTemps.forEach(T  => { energyFinalJ += T * V_layer * RHO_CP; });
+    }
+
+    // Buffer heat loss: integrate UA × (T_avg_buffer − T_ambient) × dt over all steps
+    for (let i = 1; i < result.length; i++) {
+      const buf = result[i].buffer;
+      if (!buf?.layerTemps) continue;
+      const dt_h = (result[i].time - result[i - 1].time) / 3600;
+      const T_avg = buf.layerTemps.reduce((s, T) => s + T, 0) / buf.layerTemps.length;
+      totalLossWh += heatLossUA * Math.max(0, T_avg - ambientTemp) * dt_h;
+    }
+
+    bufferLossWh = totalLossWh;
+    bufferEnergyDeltaWh = (energyFinalJ - energyInitJ) / 3600; // J → Wh
+  }
+
+  return { radiators, generator, bufferLossWh, bufferEnergyDeltaWh, simDurationH, outsideTempC: outsideTemp };
+}
+
+// ── CSV export ───────────────────────────────────────────────────────────────
+
+export function exportEnergyReportCSV(report: EnergyReport): void {
+  const fmt = (wh: number) => (wh / 1000).toFixed(3); // → kWh
+  const fmtN = (n: number) => n.toFixed(1);
+
+  const headers = [
+    'Typ', 'Bezeichnung',
+    'Gelieferte Energie (kWh)', 'Theoretischer Bedarf (kWh)',
+    'Überheizung (kWh)', 'Überheizung (%)',
+    'Arbeitszahl (SPF)', 'Mittlere VL-Temperatur (°C)',
+  ];
+
+  const rows: string[][] = report.radiators.map(r => [
+    'Heizkörper', r.label,
+    fmt(r.deliveredWh), fmt(r.theoreticalWh),
+    fmt(r.overheatingWh), fmtN(r.overheatingPct),
+    '', '',
+  ]);
+
+  if (report.generator) {
+    const g = report.generator;
+    rows.push([
+      'Wärmeerzeuger', g.label,
+      fmt(g.generatedWh), '',
+      '', '',
+      g.spf != null ? g.spf.toFixed(2) : '',
+      fmtN(g.avgSupplyTempC),
+    ]);
+  }
+
+  if (report.bufferLossWh != null) {
+    rows.push(['Pufferspeicher', 'Wärmeverlust (Isolation)', fmt(report.bufferLossWh), '', '', '', '', '']);
+  }
+  if (report.bufferEnergyDeltaWh != null) {
+    const delta = report.bufferEnergyDeltaWh;
+    rows.push(['Pufferspeicher', `Energiedifferenz Start→Ende (${delta >= 0 ? '+' : ''}${fmt(delta)} kWh)`, fmt(Math.abs(delta)), '', '', '', '', '']);
+  }
+
+  const csv = [headers.join(','), ...rows.map(r => r.map(v => `"${v}"`).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `hydra-sim-energie-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ── Display component ─────────────────────────────────────────────────────────
+
+interface Props {
+  result: SimulationResult;
+  nodes: HydraNode[];
+  globalParams: GlobalParams;
+}
+
+function kWh(wh: number) { return (wh / 1000).toFixed(2); }
+
+export function EnergyReport({ result, nodes, globalParams }: Props) {
+  const report = computeEnergyReport(result, nodes, globalParams);
+
+  if (result.length < 2) {
+    return <p className="text-xs text-gray-400 p-4">Keine Simulationsergebnisse vorhanden.</p>;
+  }
+
+  const totalDelivered = report.radiators.reduce((s, r) => s + r.deliveredWh, 0);
+  const totalTheoretical = report.radiators.reduce((s, r) => s + r.theoreticalWh, 0);
+  const totalOverheating = totalDelivered - totalTheoretical;
+
+  return (
+    <div className="flex flex-col h-full overflow-auto">
+      <div className="flex items-center gap-3 px-4 py-2 bg-gray-50 border-b border-gray-100 shrink-0">
+        <span className="text-xs text-gray-500">
+          Simulationsdauer: <strong>{report.simDurationH.toFixed(2)} h</strong>
+          {' · '}Außentemperatur: <strong>{report.outsideTempC} °C</strong>
+        </span>
+        <button
+          className="ml-auto text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-0.5 rounded"
+          onClick={() => exportEnergyReportCSV(report)}
+        >
+          ↓ CSV
+        </button>
+      </div>
+
+      <div className="overflow-auto flex-1 px-4 py-3">
+        {/* Radiator table */}
+        <table className="w-full text-xs border-collapse mb-4">
+          <thead>
+            <tr className="bg-gray-50 text-gray-500 text-left">
+              <th className="border border-gray-200 px-2 py-1">Heizkörper</th>
+              <th className="border border-gray-200 px-2 py-1 text-right">Geliefert (kWh)</th>
+              <th className="border border-gray-200 px-2 py-1 text-right">Bedarf* (kWh)</th>
+              <th className="border border-gray-200 px-2 py-1 text-right">Überheizung (kWh)</th>
+              <th className="border border-gray-200 px-2 py-1 text-right">Überheizung (%)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.radiators.map(r => (
+              <tr key={r.nodeId} className="hover:bg-gray-50">
+                <td className="border border-gray-200 px-2 py-1 font-medium">{r.label}</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">{kWh(r.deliveredWh)}</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">{kWh(r.theoreticalWh)}</td>
+                <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${r.overheatingWh > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                  {r.overheatingWh >= 0 ? '+' : ''}{kWh(r.overheatingWh)}
+                </td>
+                <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${r.overheatingPct > 5 ? 'text-amber-600' : 'text-gray-700'}`}>
+                  {r.overheatingWh >= 0 ? '+' : ''}{r.overheatingPct.toFixed(1)} %
+                </td>
+              </tr>
+            ))}
+            {/* Total row */}
+            <tr className="bg-gray-50 font-semibold">
+              <td className="border border-gray-200 px-2 py-1">Gesamt</td>
+              <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">{kWh(totalDelivered)}</td>
+              <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">{kWh(totalTheoretical)}</td>
+              <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${totalOverheating > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                {totalOverheating >= 0 ? '+' : ''}{kWh(totalOverheating)}
+              </td>
+              <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${(totalOverheating / Math.max(0.1, totalTheoretical)) * 100 > 5 ? 'text-amber-600' : 'text-gray-700'}`}>
+                {totalOverheating >= 0 ? '+' : ''}{totalTheoretical > 0.1 ? ((totalOverheating / totalTheoretical) * 100).toFixed(1) : '0.0'} %
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <p className="text-xs text-gray-400 mb-4">
+          * Bedarf = Wärmeverlust × (Zieltemperatur − Außentemperatur) × Simulationsdauer (Auslegungswert, nicht Ist-Bedarf)
+        </p>
+
+        {/* Generator / heat pump */}
+        {report.generator && (
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-orange-50 text-gray-500 text-left">
+                <th className="border border-gray-200 px-2 py-1">Wärmeerzeuger</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Erzeugte Energie (kWh)</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Mittl. VL-Temp. (°C)</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Arbeitszahl SPF</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Elektroenergie* (kWh)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td className="border border-gray-200 px-2 py-1 font-medium">{report.generator.label}</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">{kWh(report.generator.generatedWh)}</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">{report.generator.avgSupplyTempC.toFixed(1)}</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums font-semibold text-orange-700">
+                  {report.generator.spf != null ? report.generator.spf.toFixed(2) : '—'}
+                </td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                  {report.generator.spf != null ? kWh(report.generator.generatedWh / report.generator.spf) : '—'}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+        {report.generator?.spf != null && (
+          <p className="text-xs text-gray-400 mt-2">
+            * SPF (Arbeitszahl) Luft/Wasser-Wärmepumpe: η=0.45 × Carnot-COP, berechnet pro Simulationsschritt aus Vorlauftemp. & Außentemp. ({report.outsideTempC} °C),
+            gewichtet über erzeugte Wärme. T_Kond = VL+5 K, T_Verd = T_außen−5 K.
+          </p>
+        )}
+
+        {/* Buffer heat balance */}
+        {(report.bufferLossWh != null || report.bufferEnergyDeltaWh != null) && (
+          <table className="w-full text-xs border-collapse mt-4">
+            <thead>
+              <tr className="bg-cyan-50 text-gray-500 text-left">
+                <th className="border border-gray-200 px-2 py-1">Pufferspeicher</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Wert (kWh)</th>
+                <th className="border border-gray-200 px-2 py-1">Erläuterung</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.bufferLossWh != null && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 font-medium">Wärmeverlust (Isolation)</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-amber-600">
+                    {kWh(report.bufferLossWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-gray-400 text-xs">
+                    UA × (T_Puffer_avg − T_Raum) × Zeit
+                  </td>
+                </tr>
+              )}
+              {report.bufferEnergyDeltaWh != null && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 font-medium">
+                    Gespeicherte Energie (Start → Ende)
+                  </td>
+                  <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums font-semibold ${report.bufferEnergyDeltaWh >= 0 ? 'text-green-600' : 'text-orange-600'}`}>
+                    {report.bufferEnergyDeltaWh >= 0 ? '+' : ''}{kWh(report.bufferEnergyDeltaWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-gray-400 text-xs">
+                    {report.bufferEnergyDeltaWh >= 0
+                      ? 'Puffer am Ende wärmer (Energie noch nutzbar)'
+                      : 'Puffer am Ende kälter (Energie wurde genutzt)'}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}

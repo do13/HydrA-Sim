@@ -561,6 +561,8 @@ function FlowApp() {
             selectedTimeIdx={selectedTimeIdx}
             onTimeSelect={idx => setSelectedTimeIdx(idx < 0 ? null : idx)}
             onClose={() => { setSimResult(null); setSelectedTimeIdx(null); }}
+            nodes={nodes}
+            globalParams={globalParams}
           />
         )}
       </div>
