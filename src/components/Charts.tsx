@@ -4,7 +4,7 @@ import {
   ReferenceArea,
 } from 'recharts';
 import { useState } from 'react';
-import type { SimulationResult } from '../engine/simulation';
+import type { SimulationResult, EnergyBalance } from '../engine/simulation';
 import type { HydraNode, GlobalParams } from '../types';
 import { exportSimulationCSV } from '../utils/export';
 import { EnergyReport } from './EnergyReport';
@@ -19,6 +19,7 @@ interface ChartsProps {
   onClose: () => void;
   nodes?: HydraNode[];
   globalParams?: GlobalParams;
+  balance?: EnergyBalance | null;
 }
 
 interface TooltipPayloadItem {
@@ -50,7 +51,7 @@ function HydraTooltip({ active, payload, label, unit }: {
   );
 }
 
-export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClose, nodes = [], globalParams }: ChartsProps) {
+export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClose, nodes = [], globalParams, balance }: ChartsProps) {
   if (result.length === 0) return null;
   const [activeTab, setActiveTab] = useState<'charts' | 'energy'>('charts');
 
@@ -167,7 +168,7 @@ export function Charts({ result, truncated, selectedTimeIdx, onTimeSelect, onClo
 
       {activeTab === 'energy' && globalParams ? (
         <div style={{ height: 268 }}>
-          <EnergyReport result={result} nodes={nodes} globalParams={globalParams} />
+          <EnergyReport result={result} nodes={nodes} globalParams={globalParams} balance={balance} />
         </div>
       ) : (
         <>

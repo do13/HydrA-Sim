@@ -55,10 +55,27 @@ export type SimulationResult = SimDataPoint[];
 
 const MAX_STEPS = 5000;
 
+/** Complete energy balance over the whole simulation, tracking every sink. */
+export interface EnergyBalance {
+  // Water side: generatorHeat = radiatorHeat + bufferLoss + bufferStorage + pipeStorage
+  generatorHeatWh: number;   // ∫ generator power dt
+  radiatorHeatWh: number;    // ∫ radiator heat output dt (into rooms)
+  bufferLossWh: number;      // ∫ UA × (T_buffer_avg − T_ambient) dt
+  bufferStorageWh: number;   // ΔE of buffer water (positive = charged)
+  pipeStorageWh: number;     // ΔE of water in pipes (positive = heated up)
+  waterSideResidualWh: number; // should be ≈ 0; nonzero indicates numerical drift
+  // Room side: radiatorHeat + externalHeat = envelopeLoss + roomStorage
+  externalHeatWh: number;    // ∫ external heat sources dt (Fremdwärme)
+  envelopeLossWh: number;    // ∫ Σ roomHeatLoss × (T_room − T_out) dt (actual demand)
+  roomStorageWh: number;     // Σ C_room × ΔT_room
+  roomSideResidualWh: number; // should be ≈ 0
+}
+
 export interface RunSimResult {
   result: SimulationResult;
   truncated: boolean;
   error?: string;
+  balance?: EnergyBalance;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -188,6 +205,15 @@ export function runSimulation(
   const truncated = Math.ceil(globalParams.simDuration / dt) > MAX_STEPS;
   const result: SimulationResult = [];
 
+  // ── Energy balance accumulators ───────────────────────────────────────────
+  const RHO_CP_J = 975 * 4180; // J/(m³·K)
+  const bufVolumeM3 = bufVolume / 1000;
+  const T_room_init = new Map<string, number>(
+    radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
+  );
+  let accGeneratorWh = 0, accRadiatorWh = 0, accExternalWh = 0, accEnvelopeWh = 0;
+  let accBufferLossWh = 0;
+
   for (let step = 0; step <= stepsToRun; step++) {
     const timeSec  = step * dt;
     const supplyTemp = getSupplyTemp();
@@ -283,15 +309,23 @@ export function runSimulation(
     if (step === stepsToRun) break;
 
     // 6. Room temperature update (Euler forward)
-    for (const n of radiatorNodes) {
-      const d = n.data as RadiatorData;
-      const roomTemp = roomTemps.get(n.id)!;
-      const entry = radData.find(r => r.nodeId === n.id)!;
-      const C_eff = d.roomHeatCapacity + (pipeCapPerRad.get(n.id) ?? 0);
-      const externalHeatW = getTotalExternalHeatPower(d, globalParams, timeSec);
-      roomTemps.set(n.id,
-        roomTemp + dt * (entry.heatW + externalHeatW - d.roomHeatLoss * (roomTemp - globalParams.outsideTemp)) / (C_eff * 3600)
-      );
+    {
+      const dt_h = dt / 3600;
+      for (const n of radiatorNodes) {
+        const d = n.data as RadiatorData;
+        const roomTemp = roomTemps.get(n.id)!;
+        const entry = radData.find(r => r.nodeId === n.id)!;
+        const C_eff = d.roomHeatCapacity + (pipeCapPerRad.get(n.id) ?? 0);
+        const externalHeatW = getTotalExternalHeatPower(d, globalParams, timeSec);
+        const envelopeW = d.roomHeatLoss * (roomTemp - globalParams.outsideTemp);
+        roomTemps.set(n.id,
+          roomTemp + dt * (entry.heatW + externalHeatW - envelopeW) / (C_eff * 3600)
+        );
+        // Energy balance accumulation
+        accRadiatorWh += entry.heatW * dt_h;
+        accExternalWh += externalHeatW * dt_h;
+        accEnvelopeWh += envelopeW * dt_h;
+      }
     }
 
     // 7. Generator control (new heat-generator node)
@@ -367,7 +401,17 @@ export function runSimulation(
       }
     }
 
-    // 9. Update generator inlet temperature for next step
+    // 9. Energy balance accumulation for generator and buffer
+    {
+      const dt_h = dt / 3600;
+      accGeneratorWh += generatorPowerW * dt_h;
+      if (bufferTemps.length > 0) {
+        const T_avg = bufferTemps.reduce((s, T) => s + T, 0) / bufferTemps.length;
+        accBufferLossWh += bufHeatLoss * Math.max(0, T_avg - (globalParams.outsideTemp + 20)) * dt_h;
+      }
+    }
+
+    // 10. Update generator inlet temperature for next step
     if (isSeriesBuf && bufferTemps.length > 0) {
       T_gen_inlet = bufferTemps[bufferTemps.length - 1];
     } else if (!hasBuffer && genData) {
@@ -380,5 +424,45 @@ export function runSimulation(
       .reduce((sum, f) => sum + f.flowM3h, 0);
   }
 
-  return { result, truncated };
+  // ── Final energy balance ──────────────────────────────────────────────────
+  let balance: EnergyBalance | undefined;
+  {
+    // Buffer storage change
+    let bufferStorageWh = 0;
+    if (bufferTemps.length > 0 && bufVolumeM3 > 0) {
+      const V_layer = bufVolumeM3 / bufferTemps.length;
+      const E_final = bufferTemps.reduce((s, T) => s + T * V_layer * RHO_CP_J, 0);
+      const E_init  = bufInitTemp * bufVolumeM3 * RHO_CP_J;
+      bufferStorageWh = (E_final - E_init) / 3600;
+    }
+
+    // Room + pipe storage change
+    let roomStorageWh = 0;
+    let pipeStorageWh = 0;
+    for (const n of radiatorNodes) {
+      const d = n.data as RadiatorData;
+      const dT = (roomTemps.get(n.id) ?? d.roomStartTemp) - (T_room_init.get(n.id) ?? d.roomStartTemp);
+      roomStorageWh += d.roomHeatCapacity * dT;
+      pipeStorageWh += (pipeCapPerRad.get(n.id) ?? 0) * dT;
+    }
+
+    const waterSideResidual = accGeneratorWh - accRadiatorWh - accBufferLossWh - bufferStorageWh;
+    // Pipe water is thermally lumped with the room (C_eff), so it belongs to the room side
+    const roomSideResidual = accRadiatorWh + accExternalWh - accEnvelopeWh - roomStorageWh - pipeStorageWh;
+
+    balance = {
+      generatorHeatWh: accGeneratorWh,
+      radiatorHeatWh: accRadiatorWh,
+      bufferLossWh: accBufferLossWh,
+      bufferStorageWh,
+      pipeStorageWh,
+      waterSideResidualWh: waterSideResidual,
+      externalHeatWh: accExternalWh,
+      envelopeLossWh: accEnvelopeWh,
+      roomStorageWh,
+      roomSideResidualWh: roomSideResidual,
+    };
+  }
+
+  return { result, truncated, balance };
 }

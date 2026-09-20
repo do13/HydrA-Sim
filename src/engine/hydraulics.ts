@@ -1,5 +1,6 @@
-import type { HydraNode, PipeEdgeData, PipeData, RadiatorData, PumpData, BufferData, FlowBypassData } from '../types';
+import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData } from '../types';
 import { computeRadiatorHeat } from './thermodynamics';
+import { discoverTopology, type TopologyInfo } from './topology';
 
 // ── Physical constants ────────────────────────────────────────────────────────
 
@@ -75,8 +76,15 @@ export function solvePropPressureOperatingPoint(
 // ── Resistance / capacity formulas ────────────────────────────────────────────
 
 
-function pipeR(data: PipeData): number {
-  const L = data.length * 2; // supply + return
+/**
+ * Pipe resistance.
+ * @param rail fluid role – `both` (default) means the single drawn line stands for
+ *   supply **and** return, so the length is counted twice. For explicitly wired
+ *   supply (`vl`) or return (`rl`) pipes only the drawn length is counted, because
+ *   the counterpart is a separate, explicitly drawn pipe.
+ */
+function pipeR(data: PipeData, rail: PipeRail = 'both'): number {
+  const L = data.length * (rail === 'both' ? 2 : 1);
   const d = data.innerDiameter / 1000;
   const A = Math.PI * (d / 2) ** 2;
   const zeta = data.zetaValue ?? 0; // local resistance coefficient
@@ -84,11 +92,14 @@ function pipeR(data: PipeData): number {
   return (LAMBDA * (L / d) + zeta) * WATER_DENSITY / (2 * A * A);
 }
 
-/** Thermal mass of water in a pipe [Wh/K]. Accounts for supply+return. */
-function pipeCapWh(data: PipeData): number {
+/**
+ * Thermal mass of the water in a pipe [Wh/K].
+ * @param rail siehe {@link pipeR}
+ */
+function pipeCapWh(data: PipeData, rail: PipeRail = 'both'): number {
   const d = data.innerDiameter / 1000;
   const A = Math.PI * (d / 2) ** 2;
-  return RHO_CP * A * (data.length * 2) / 3600;
+  return RHO_CP * A * (data.length * (rail === 'both' ? 2 : 1)) / 3600;
 }
 
 function valveR(kVs: number, position: number): number {
@@ -130,17 +141,25 @@ function nodeR(n: LeafNode | JunctionNode): number {
   return R_parallel + R_zeta;
 }
 
+/** Kontext für den Aufbau des Kunden-Baums (Kantenauswahl kommt aus der Topologie). */
+interface TreeCtx {
+  nodes: HydraNode[];
+  edges: PipeEdgeData[];
+  /** Kanten unterhalb des Einspeisers – von `discoverTopology()` ermittelt. */
+  treeEdgeIds: Set<string>;
+  railOf: (edgeId: string) => PipeRail;
+}
+
 function buildSubtree(
   nodeId: string,
-  nodes: HydraNode[],
-  edges: PipeEdgeData[],
+  ctx: TreeCtx,
   temps: Map<string, number>,
   valvePos: Map<string, number> | undefined,
   visited: Set<string>
 ): LeafNode | JunctionNode | null {
   if (visited.has(nodeId)) return null;
   visited.add(nodeId);
-  const node = nodes.find(n => n.id === nodeId);
+  const node = ctx.nodes.find(n => n.id === nodeId);
   if (!node) return null;
 
   if (node.type === 'radiator') {
@@ -157,35 +176,31 @@ function buildSubtree(
   }
   if (node.type === 'tee') {
     const teeData = node.data as any;
-    // Skip edges whose target is a buffer node – those are return/primary-side pipes
-    // drawn for visual clarity only and must not affect supply-side resistance calculation.
-    const outEdges = edges.filter(e => {
-      if (e.source !== nodeId) return false;
-      const target = nodes.find(n => n.id === e.target);
-      return target?.type !== 'buffer' && target?.type !== 'buffer-source';
-    });
+    // Welche Abgänge zum Vorlaufpfad gehören, entscheidet die Topologie:
+    // Rücklaufkanten (z. B. zum Pufferspeicher) sind dort nicht enthalten.
+    const outEdges = ctx.edges.filter(e => e.source === nodeId && ctx.treeEdgeIds.has(e.id));
     const branches: Branch[] = [];
     for (const e of outEdges) {
-      const d = buildSubtree(e.target, nodes, edges, temps, valvePos, visited);
+      const d = buildSubtree(e.target, ctx, temps, valvePos, visited);
       if (d) {
         const pd = e.data as PipeData;
-        branches.push({ edgeId: e.id, R_pipe: pipeR(pd), capWh: pipeCapWh(pd), downstream: d });
+        branches.push({ edgeId: e.id, R_pipe: pipeR(pd, ctx.railOf(e.id)), capWh: pipeCapWh(pd, ctx.railOf(e.id)), downstream: d });
       }
     }
     return { kind: 'junction', nodeId, zetaValue: teeData.zetaValue ?? 0, branches };
   }
-  // buffer (series-return): pass-through inline element, minimal resistance
+  // buffer (series-return): durchströmtes Gerät – nur bei Fehlverdrahtung im Vorlauf
   if (node.type === 'buffer' && (node.data as BufferData).topology === 'series-return') {
-    const outEdges = edges.filter(e => e.source === nodeId);
+    const outEdges = ctx.edges.filter(e => e.source === nodeId && ctx.treeEdgeIds.has(e.id));
     const branches: Branch[] = [];
     for (const e of outEdges) {
-      const d = buildSubtree(e.target, nodes, edges, temps, valvePos, visited);
+      const d = buildSubtree(e.target, ctx, temps, valvePos, visited);
       if (d) {
         const pd = e.data as PipeData;
-        branches.push({ edgeId: e.id, R_pipe: pipeR(pd), capWh: pipeCapWh(pd), downstream: d });
+        branches.push({ edgeId: e.id, R_pipe: pipeR(pd, ctx.railOf(e.id)), capWh: pipeCapWh(pd, ctx.railOf(e.id)), downstream: d });
       }
     }
-    // Treat as junction with zero zeta (pass-through)
+    // Als Junction ohne eigenen Zeta-Beitrag behandeln (Durchlauf)
     return { kind: 'junction', nodeId, zetaValue: 0, branches };
   }
   return null;
@@ -211,6 +226,10 @@ export interface HydraulicResult {
   nodeReturnTemps: Map<string, number>;   // nodeId → °C return temperature
   totalFlowM3h: number;
   pumpPressurePa: number;
+  /** Abgeleitete Fluid-Rolle je Kante (`vl` | `rl` | `both`). */
+  railByEdge?: Map<string, PipeRail>;
+  /** Topologische Auswertung (Ketten, Warnungen) – Grundlage für die Thermik. */
+  topology?: TopologyInfo;
   error?: string;
 }
 
@@ -288,36 +307,47 @@ export function solveHydraulics(
 ): HydraulicResult {
   const supplyTemp = options?.supplyTemp ?? 70;
 
-  // Identify heat-generator and parallel buffer for primary circuit filtering
-  const generatorNode = nodes.find(n => n.type === 'heat-generator');
-  const parallelBuffer = nodes.find(n => n.type === 'buffer' && (n.data as BufferData).topology === 'parallel');
+  // Topologie: Fahrer (Pumpe/Erzeuger), Fluid-Rollen, Vorlauf-/Rücklaufketten.
+  // Die Rollen entscheiden, welche Kanten zum Kunden-Baum gehören und wie oft
+  // eine Leitungslänge in den Widerstand eingeht (`both` = VL + RL in einer Linie).
+  const topology = discoverTopology(nodes, edges);
+  const railOf = (edgeId: string): PipeRail => topology.railByEdge.get(edgeId) ?? 'both';
+  const edgeById = new Map(edges.map(e => [e.id, e]));
 
-  // Filter primary circuit edges (generator ↔ parallel buffer)
-  const workEdges = (generatorNode && parallelBuffer)
-    ? edges.filter(e =>
-        !((e.source === generatorNode.id && e.target === parallelBuffer.id) ||
-          (e.source === parallelBuffer.id && e.target === generatorNode.id))
-      )
-    : edges;
+  const pump = nodes.find(n => n.type === 'pump') ?? null;
+  const generatorNode = nodes.find(n => n.type === 'heat-generator') ?? null;
 
-  // Determine pump root: prefer explicit pump, fall back to heat-generator
-  const pump = nodes.find(n => n.type === 'pump');
-  const pumpRoot = pump ?? generatorNode ?? null;
+  // Einspeiser: bevorzugt Pumpe, sonst Wärmeerzeuger (dessen Pumpe treibt den Kreis)
+  const pumpRoot = topology.driverNodeId
+    ? nodes.find(n => n.id === topology.driverNodeId) ?? null
+    : null;
   if (!pumpRoot) return empty('Keine Pumpe im Netz');
 
-  const pumpOutEdge = workEdges.find(e => e.source === pumpRoot.id);
+  const pumpOutEdge = topology.supplyEdgeId ? edgeById.get(topology.supplyEdgeId) : undefined;
   if (!pumpOutEdge) return empty('Pumpe nicht verbunden');
 
+  const ctx: TreeCtx = { nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf };
   const downstream = buildSubtree(
-    pumpOutEdge.target, nodes, workEdges, radiatorTemps,
+    pumpOutEdge.target, ctx, radiatorTemps,
     options?.valvePositions, new Set()
   );
   if (!downstream) return empty('Unvollständiges Rohrnetz (Junction ohne Abgänge?)');
 
   const mainPd = pumpOutEdge.data as PipeData;
-  const R_main = pipeR(mainPd);
-  const mainCap = pipeCapWh(mainPd);
-  const R_system = R_main + nodeR(downstream);
+  const R_main = pipeR(mainPd, railOf(pumpOutEdge.id));
+  const mainCap = pipeCapWh(mainPd, railOf(pumpOutEdge.id));
+
+  /** Summe der Widerstände explizit verdrahteter Geräteleitungen. */
+  const chainR = (edgeIds: string[]): number => edgeIds.reduce((sum, edgeId) => {
+    const e = edgeById.get(edgeId);
+    return e ? sum + pipeR(e.data as PipeData, railOf(edgeId)) : sum;
+  }, 0);
+
+  // Gesamtwiderstand des betrachteten Kreises: VL-Zuführung + Kunden-Baum + RL-Kette
+  const R_system = R_main
+    + chainR(topology.vlUpstreamEdgeIds)
+    + nodeR(downstream)
+    + chainR(topology.rlChainEdgeIds);
 
   let Q_total: number, pumpPressure: number;
   if (pump) {
@@ -404,11 +434,20 @@ export function solveHydraulics(
   s.nodePressures.set(pumpRoot.id, pumpPressure);
   s.nodePressures.set(downstream.nodeId, Math.max(0, pumpPressure - dpMain));
 
-  // Source-to-pump edge: display only, not part of R_system
-  const sourceEdge = workEdges.find(e => e.target === pumpRoot.id);
-  if (sourceEdge) {
-    s.edgeFlows.set(sourceEdge.id, Q_total * 3600);
-    s.edgePressureDrops.set(sourceEdge.id, pipeR(sourceEdge.data as PipeData) * Q_total * Q_total);
+  // Geräteleitungen führen denselben Volumenstrom: Anzeigewerte für VL-Kette
+  // (oberhalb des Einspeisers) und RL-Kette (Reihenpuffer bzw. Primärseite).
+  for (const edgeId of [...topology.vlUpstreamEdgeIds, ...topology.rlChainEdgeIds]) {
+    const e = edgeById.get(edgeId);
+    if (!e) continue;
+    s.edgeFlows.set(edgeId, Q_total * 3600);
+    s.edgePressureDrops.set(edgeId, pipeR(e.data as PipeData, railOf(edgeId)) * Q_total * Q_total);
+  }
+
+  // Zulauf des Einspeisers (z. B. Mock-Wärmequelle): nur Anzeige, nicht Teil von R_system
+  const driverInEdge = edges.find(e => e.target === pumpRoot.id);
+  if (driverInEdge && !s.edgeFlows.has(driverInEdge.id)) {
+    s.edgeFlows.set(driverInEdge.id, Q_total * 3600);
+    s.edgePressureDrops.set(driverInEdge.id, pipeR(driverInEdge.data as PipeData, railOf(driverInEdge.id)) * Q_total * Q_total);
   }
 
   distributeNode(downstream, Math.max(0, pumpPressure - dpMain), s, mainCap);
@@ -418,7 +457,7 @@ export function solveHydraulics(
   const circuitReturnTemp = computeReturnTemps(downstream, s.radiatorFlows, s.edgeFlows, nodeReturnTemps);
   if (circuitReturnTemp != null) {
     nodeReturnTemps.set(pumpRoot.id, circuitReturnTemp);
-    const srcEdge = workEdges.find(e => e.target === pumpRoot.id);
+    const srcEdge = edges.find(e => e.target === pumpRoot.id);
     if (srcEdge) nodeReturnTemps.set(srcEdge.source, circuitReturnTemp);
   }
 
@@ -430,6 +469,8 @@ export function solveHydraulics(
     nodeReturnTemps,
     totalFlowM3h: Q_total * 3600,
     pumpPressurePa: pumpPressure,
+    railByEdge: topology.railByEdge,
+    topology,
   };
 }
 

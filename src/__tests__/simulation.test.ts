@@ -152,3 +152,142 @@ describe('Pipe water heat capacity', () => {
     }
   });
 });
+
+// ── Energy balance ────────────────────────────────────────────────────────────
+
+describe('Energy balance', () => {
+  it('is returned by runSimulation', () => {
+    const { nodes, edges } = makeCircuit();
+    const { balance } = runSimulation(nodes, edges, baseParams);
+    expect(balance).toBeDefined();
+  });
+
+  it('room-side balance closes: radiator + external = envelope loss + room storage', () => {
+    const { nodes, edges } = makeCircuit();
+    const { balance } = runSimulation(nodes, edges, baseParams);
+    const b = balance!;
+    // Residual should be tiny relative to the total heat input
+    const scale = Math.max(1, Math.abs(b.radiatorHeatWh) + Math.abs(b.externalHeatWh));
+    expect(Math.abs(b.roomSideResidualWh) / scale).toBeLessThan(0.02); // < 2 %
+  });
+
+  it('radiator heat is positive and envelope loss grows with room temperature', () => {
+    const { nodes, edges } = makeCircuit();
+    const { balance } = runSimulation(nodes, edges, baseParams);
+    const b = balance!;
+    expect(b.radiatorHeatWh).toBeGreaterThan(0);
+    expect(b.envelopeLossWh).toBeGreaterThan(0);
+  });
+
+  it('room storage is positive while the room is heating up', () => {
+    const { nodes, edges } = makeCircuit({ roomStartTemp: 10, targetTemp: 22 });
+    const { balance } = runSimulation(nodes, edges, baseParams);
+    // Room starts cold and heats up → positive storage
+    expect(balance!.roomStorageWh).toBeGreaterThan(0);
+  });
+
+  it('accounts for external heat sources', () => {
+    const { nodes, edges } = makeCircuit();
+    const params: GlobalParams = {
+      ...baseParams,
+      externalHeatSources: [{
+        id: 'eh1', label: 'Sonne',
+        entries: [{ startTime: 0, endTime: 99999, powerW: 500 }],
+      }],
+    };
+    // Assign source to the radiator
+    (nodes[2].data as any).externalHeatSourceIds = ['eh1'];
+    const { balance } = runSimulation(nodes, edges, params);
+    // 500 W for 1 h = 500 Wh
+    expect(balance!.externalHeatWh).toBeCloseTo(500, -1);
+    // Room side must still close
+    const b = balance!;
+    expect(Math.abs(b.roomSideResidualWh)).toBeLessThan(Math.max(5, b.radiatorHeatWh * 0.02));
+  });
+
+  it('water-side residual stays visible (prescribed supply temp without buffer)', () => {
+    // Without a buffer the supply temperature is prescribed from generator power
+    // (quasi-steady assumption) instead of being derived from a water-side energy
+    // balance. The radiator then extracts what its own characteristic dictates,
+    // so a residual of a few percent is expected and is surfaced in the UI.
+    const gen: HydraNode = {
+      id: 'gen', type: 'heat-generator', position: { x: 0, y: 0 },
+      data: {
+        label: 'Erzeuger', mode: 'constant', maxPower: 3000, minPower: 0,
+        targetTemp: 60, proportionalBand: 5, integralTime: 120,
+        sensor: { type: 'node-supply', nodeId: 'rad' },
+        onTemp: 50, offTemp: 60,
+        pumpMode: 'constant', pumpMinFlow: 0.3, pumpMaxFlow: 1, pumpConstantFlow: 0.5,
+        lockoutPeriods: [],
+      },
+    } as HydraNode;
+    const rad: HydraNode = {
+      id: 'rad', type: 'radiator', position: { x: 2, y: 0 },
+      data: {
+        label: 'R', nominalPower: 1500, kVs: 0.4, targetTemp: 20, proportionalBand: 2,
+        roomStartTemp: 15, roomHeatCapacity: 50, roomHeatLoss: 80,
+      },
+    } as HydraNode;
+    const edges = [
+      { id: 'e1', source: 'gen', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } },
+    ] as PipeEdgeData[];
+
+    const { balance, error } = runSimulation([gen, rad], edges, baseParams);
+    expect(error).toBeUndefined();
+    const b = balance!;
+    expect(b.generatorHeatWh).toBeGreaterThan(0);
+    expect(b.radiatorHeatWh).toBeGreaterThan(0);
+    // Residual is reported, not hidden – must stay within a sensible bound
+    const scale = Math.max(1, b.generatorHeatWh);
+    expect(Math.abs(b.waterSideResidualWh) / scale).toBeLessThan(0.25);
+  });
+
+  it('water-side balance closes tightly when a buffer is present', () => {
+    // With a parallel buffer the supply temperature comes from the buffer state,
+    // which is advanced with an explicit energy balance → residual should be small.
+    const gen: HydraNode = {
+      id: 'gen', type: 'heat-generator', position: { x: 0, y: 300 },
+      data: {
+        label: 'Erzeuger', mode: 'constant', maxPower: 4000, minPower: 0,
+        targetTemp: 70, proportionalBand: 5, integralTime: 120,
+        sensor: { type: 'buffer-layer', layerIndex: 9 },
+        onTemp: 50, offTemp: 70,
+        pumpMode: 'constant', pumpMinFlow: 0.3, pumpMaxFlow: 1, pumpConstantFlow: 0.5,
+        lockoutPeriods: [],
+      },
+    } as HydraNode;
+    const buf: HydraNode = {
+      id: 'buf', type: 'buffer', position: { x: 300, y: 300 },
+      data: {
+        label: 'Puffer', topology: 'parallel', bufferVolume: 300, bufferLayers: 10,
+        bufferInitTemp: 55, bufferHeatLoss: 5, turbulenceFactor: 0.02,
+      },
+    } as HydraNode;
+    const pump: HydraNode = {
+      id: 'pump', type: 'pump', position: { x: 500, y: 0 },
+      data: { label: 'P', mode: 'constant-pressure', constantPressure: 8000, constantFlow: 0.5 },
+    } as HydraNode;
+    const rad: HydraNode = {
+      id: 'rad', type: 'radiator', position: { x: 700, y: 0 },
+      data: {
+        label: 'R', nominalPower: 1500, kVs: 0.4, targetTemp: 20, proportionalBand: 2,
+        roomStartTemp: 15, roomHeatCapacity: 50, roomHeatLoss: 80,
+      },
+    } as HydraNode;
+    const edges = [
+      { id: 'e1', source: 'gen', sourceHandle: 'hot-out', target: 'buf', targetHandle: 'prim-top', type: 'pipe', data: { innerDiameter: 22, length: 1 } },
+      { id: 'e2', source: 'buf', sourceHandle: 'prim-bot', target: 'gen', targetHandle: 'cold-in', type: 'pipe', data: { innerDiameter: 22, length: 1 } },
+      { id: 'e3', source: 'buf', sourceHandle: 'sec-top', target: 'pump', type: 'pipe', data: { innerDiameter: 20, length: 3 } },
+      { id: 'e4', source: 'pump', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } },
+    ] as PipeEdgeData[];
+
+    const { balance, error } = runSimulation([gen, buf, pump, rad], edges, baseParams);
+    expect(error).toBeUndefined();
+    const b = balance!;
+    expect(b.generatorHeatWh).toBeGreaterThan(0);
+    // Everything that is not delivered to radiators must be explainable
+    const explained = b.radiatorHeatWh + b.bufferLossWh + b.bufferStorageWh + b.pipeStorageWh;
+    const unexplained = Math.abs(b.generatorHeatWh - explained);
+    expect(unexplained / Math.max(1, b.generatorHeatWh)).toBeLessThan(0.15);
+  });
+});

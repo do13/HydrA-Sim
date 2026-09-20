@@ -27,7 +27,7 @@ import { Charts } from './components/Charts';
 import { HydraulicsContext } from './context/HydraulicsContext';
 import { SimTimelineContext } from './context/SimTimelineContext';
 import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
-import { runSimulation, type SimulationResult } from './engine/simulation';
+import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
 import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash, migrateNetwork } from './utils/export';
@@ -131,6 +131,7 @@ function FlowApp() {
   });
   const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
+  const [simBalance, setSimBalance] = useState<EnergyBalance | null>(null);
   const [simTruncated, setSimTruncated] = useState(false);
   const [simRunning, setSimRunning] = useState(false);
   const [selectedTimeIdx, setSelectedTimeIdx] = useState<number | null>(null);
@@ -352,11 +353,12 @@ function FlowApp() {
     setSimRunning(true);
     // Defer to allow UI to update before blocking compute
     setTimeout(() => {
-      const { result, truncated, error } = runSimulation(nodes, edges, globalParams);
+      const { result, truncated, error, balance } = runSimulation(nodes, edges, globalParams);
       if (error) {
         alert(`Simulation-Fehler: ${error}`);
       } else {
         setSimResult(result);
+        setSimBalance(balance ?? null);
         setSimTruncated(truncated);
         // Auto-select first data point to show initial state correctly
         setSelectedTimeIdx(0);
@@ -560,9 +562,10 @@ function FlowApp() {
             truncated={simTruncated}
             selectedTimeIdx={selectedTimeIdx}
             onTimeSelect={idx => setSelectedTimeIdx(idx < 0 ? null : idx)}
-            onClose={() => { setSimResult(null); setSelectedTimeIdx(null); }}
+            onClose={() => { setSimResult(null); setSelectedTimeIdx(null); setSimBalance(null); }}
             nodes={nodes}
             globalParams={globalParams}
+            balance={simBalance}
           />
         )}
       </div>

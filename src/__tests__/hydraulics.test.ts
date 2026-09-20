@@ -321,3 +321,122 @@ describe('Heat-generator as circuit pump (no separate pump node)', () => {
     expect(result.pumpPressurePa).toBeLessThanOrEqual(32000);
   });
 });
+
+// ── Phase 15: VL/RL-Rollen im Widerstand ─────────────────────────────────────
+
+describe('VL/RL-Rollen (Phase 15)', () => {
+  /** Erzeuger → Pumpe → Heizkörper, Rücklauf über Reihenpuffer zurück zum Erzeuger. */
+  function makeSeriesBufferCircuit(returnLength: number) {
+    const gen = createDefaultNode('heat-generator', { x: 0, y: 200 });
+    gen.id = 'gen';
+    Object.assign(gen.data, { pumpMode: 'constant', pumpConstantFlow: 0.5, maxPower: 4000 });
+
+    const pump = createDefaultNode('pump', { x: 200, y: 0 });
+    pump.id = 'pump';
+    Object.assign(pump.data, { mode: 'constant-pressure', constantPressure: 8000 });
+
+    const rad = createDefaultNode('radiator', { x: 400, y: 0 });
+    rad.id = 'rad';
+    Object.assign(rad.data, { kVs: 0.4 });
+
+    const buf = createDefaultNode('buffer', { x: 600, y: 200 });
+    buf.id = 'buf';
+    Object.assign(buf.data, { topology: 'series-return', bufferVolume: 300, bufferLayers: 10 });
+
+    const edges: PipeEdgeData[] = [
+      { id: 'e1', source: 'gen', sourceHandle: 'hot-out', target: 'pump', type: 'pipe', data: { innerDiameter: 22, length: 2 } },
+      { id: 'e2', source: 'pump', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } },
+      { id: 'e3', source: 'rad', target: 'buf', targetHandle: 'in', type: 'pipe', data: { innerDiameter: 20, length: 3 } },
+      { id: 'e4', source: 'buf', sourceHandle: 'out', target: 'gen', targetHandle: 'cold-in', type: 'pipe', data: { innerDiameter: 22, length: returnLength } },
+    ];
+
+    return { nodes: [gen, pump, rad, buf] as HydraNode[], edges };
+  }
+
+  it('erkennt Vorlauf- und Rücklaufrolle der Geräteleitungen', () => {
+    const { nodes, edges } = makeSeriesBufferCircuit(2);
+    const result = solveHydraulics(nodes, edges, new Map([['rad', 20]]), { supplyTemp: 60 });
+    expect(result.error).toBeUndefined();
+    expect(result.railByEdge?.get('e1')).toBe('vl');
+    expect(result.railByEdge?.get('e3')).toBe('rl');
+    expect(result.railByEdge?.get('e4')).toBe('rl');
+    // Kundenleitung bleibt Einlinien-Darstellung
+    expect(result.railByEdge?.get('e2')).toBe('both');
+  });
+
+  it('Rücklaufkette wirkt im Widerstand (längere RL-Leitung → weniger Volumenstrom)', () => {
+    const short = makeSeriesBufferCircuit(2);
+    const long = makeSeriesBufferCircuit(20);
+    const opts = new Map([['rad', 20]]);
+    const rShort = solveHydraulics(short.nodes, short.edges, opts, { supplyTemp: 60 });
+    const rLong = solveHydraulics(long.nodes, long.edges, opts, { supplyTemp: 60 });
+    expect(rShort.error).toBeUndefined();
+    expect(rLong.error).toBeUndefined();
+    expect(rLong.totalFlowM3h).toBeLessThan(rShort.totalFlowM3h);
+    // Der Puffer selbst gehört zur RL-Kette, nicht zum Vorlauf-Baum
+    expect(rShort.topology?.rlChainEdgeIds).toEqual(['e4']);
+    expect(rShort.topology?.treeEdgeIds.has('e3')).toBe(false);
+    expect(rShort.topology?.anchor?.nodeId).toBe('rad');
+  });
+
+  it('Geräteleitung trägt den Kreislaufvolumenstrom zur Anzeige', () => {
+    const { nodes, edges } = makeSeriesBufferCircuit(2);
+    const result = solveHydraulics(nodes, edges, new Map([['rad', 20]]), { supplyTemp: 60 });
+    expect(result.edgeFlows.get('e1')).toBeCloseTo(result.totalFlowM3h, 9);
+    expect(result.edgeFlows.get('e4')).toBeCloseTo(result.totalFlowM3h, 9);
+  });
+
+  it('Reihenpuffer im Vorlauf: Warnung statt stiller Fehlrechnung', () => {
+    const gen = createDefaultNode('heat-generator', { x: 0, y: 0 });
+    gen.id = 'gen';
+    Object.assign(gen.data, { pumpMode: 'constant', pumpConstantFlow: 0.5 });
+    const pump = createDefaultNode('pump', { x: 100, y: 0 });
+    pump.id = 'pump';
+    Object.assign(pump.data, { mode: 'constant-pressure', constantPressure: 8000 });
+    const rad = createDefaultNode('radiator', { x: 400, y: 0 });
+    rad.id = 'rad';
+    Object.assign(rad.data, { kVs: 0.4 });
+    const buf = createDefaultNode('buffer', { x: 250, y: 0 });
+    buf.id = 'buf';
+    Object.assign(buf.data, { topology: 'series-return' });
+
+    const edges: PipeEdgeData[] = [
+      { id: 'e1', source: 'gen', sourceHandle: 'hot-out', target: 'pump', type: 'pipe', data: { innerDiameter: 22, length: 2 } },
+      { id: 'e2', source: 'pump', sourceHandle: 'out', target: 'buf', targetHandle: 'in', type: 'pipe', data: { innerDiameter: 20, length: 2 } },
+      { id: 'e3', source: 'buf', sourceHandle: 'out', target: 'rad', type: 'pipe', data: { innerDiameter: 20, length: 3 } },
+      { id: 'e4', source: 'rad', target: 'gen', targetHandle: 'cold-in', type: 'pipe', data: { innerDiameter: 20, length: 2 } },
+    ];
+
+    const result = solveHydraulics([gen, pump, rad, buf] as HydraNode[], edges, new Map([['rad', 20]]), { supplyTemp: 60 });
+    expect(result.error).toBeUndefined();
+    expect(result.topology?.warnings.map(w => w.code)).toContain('series-buffer-in-supply-line');
+    // Altdaten-Verhalten: Durchlauf bleibt hydraulisch nutzbar
+    expect(result.topology?.treeEdgeIds.has('e3')).toBe(true);
+  });
+
+  it('explizite Rolle `vl` zählt die Leitung nur einmal (eine Rail statt zwei)', () => {
+    const build = (rail?: 'vl' | 'both') => {
+      const src = createDefaultNode('source', { x: 0, y: 0 });
+      src.id = 'src';
+      const pump = createDefaultNode('pump', { x: 100, y: 0 });
+      pump.id = 'pump';
+      Object.assign(pump.data, { mode: 'constant-pressure', constantPressure: 8000 });
+      const rad = createDefaultNode('radiator', { x: 300, y: 0 });
+      rad.id = 'rad';
+      Object.assign(rad.data, { kVs: 0.4 });
+      const edges: PipeEdgeData[] = [
+        { id: 'e1', source: 'src', target: 'pump', type: 'pipe', data: { innerDiameter: 20, length: 2 } },
+        { id: 'e2', source: 'pump', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 8, rail } },
+      ];
+      return { nodes: [src, pump, rad] as HydraNode[], edges };
+    };
+    const one = build('vl');
+    const both = build();
+    const opts = new Map([['rad', 20]]);
+    const rOne = solveHydraulics(one.nodes, one.edges, opts, { supplyTemp: 60 });
+    const rBoth = solveHydraulics(both.nodes, both.edges, opts, { supplyTemp: 60 });
+    expect(rOne.error).toBeUndefined();
+    expect(rBoth.error).toBeUndefined();
+    expect(rOne.totalFlowM3h).toBeGreaterThan(rBoth.totalFlowM3h);
+  });
+});

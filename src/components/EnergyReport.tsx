@@ -1,4 +1,4 @@
-import type { SimulationResult } from '../engine/simulation';
+import type { SimulationResult, EnergyBalance } from '../engine/simulation';
 import type { HydraNode, RadiatorData, HeatGeneratorData, BufferData, BufferSourceData, GlobalParams } from '../types';
 
 // ── COP / SPF calculation ────────────────────────────────────────────────────
@@ -207,11 +207,12 @@ interface Props {
   result: SimulationResult;
   nodes: HydraNode[];
   globalParams: GlobalParams;
+  balance?: EnergyBalance | null;
 }
 
 function kWh(wh: number) { return (wh / 1000).toFixed(2); }
 
-export function EnergyReport({ result, nodes, globalParams }: Props) {
+export function EnergyReport({ result, nodes, globalParams, balance }: Props) {
   const report = computeEnergyReport(result, nodes, globalParams);
 
   if (result.length < 2) {
@@ -238,6 +239,139 @@ export function EnergyReport({ result, nodes, globalParams }: Props) {
       </div>
 
       <div className="overflow-auto flex-1 px-4 py-3">
+        {/* ── Energy balance reconciliation ───────────────────────────────── */}
+        {balance && (
+          <table className="w-full text-xs border-collapse mb-4">
+            <thead>
+              <tr className="bg-slate-100 text-gray-600 text-left">
+                <th className="border border-gray-200 px-2 py-1" colSpan={3}>
+                  Energiebilanz – wohin geht die erzeugte Wärme?
+                </th>
+              </tr>
+              <tr className="bg-slate-50 text-gray-500 text-left">
+                <th className="border border-gray-200 px-2 py-1">Posten</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Energie (kWh)</th>
+                <th className="border border-gray-200 px-2 py-1 text-right">Anteil</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="font-semibold bg-orange-50">
+                <td className="border border-gray-200 px-2 py-1">Erzeugte Wärme (Wärmeerzeuger)</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-orange-700">
+                  {kWh(balance.generatorHeatWh)}
+                </td>
+                <td className="border border-gray-200 px-2 py-1 text-right text-gray-400">100 %</td>
+              </tr>
+              <tr>
+                <td className="border border-gray-200 px-2 py-1 pl-5">→ an Heizkörper abgegeben</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-green-700">
+                  −{kWh(balance.radiatorHeatWh)}
+                </td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                  {balance.generatorHeatWh > 0.1 ? ((balance.radiatorHeatWh / balance.generatorHeatWh) * 100).toFixed(1) : '0.0'} %
+                </td>
+              </tr>
+              {Math.abs(balance.bufferLossWh) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5">→ Puffer-Wärmeverlust (Isolation)</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-amber-600">
+                    −{kWh(balance.bufferLossWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                    {balance.generatorHeatWh > 0.1 ? ((balance.bufferLossWh / balance.generatorHeatWh) * 100).toFixed(1) : '0.0'} %
+                  </td>
+                </tr>
+              )}
+              {Math.abs(balance.bufferStorageWh) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5">
+                    → im Puffer gespeichert {balance.bufferStorageWh < 0 ? '(entladen)' : '(aufgeladen)'}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-blue-600">
+                    −{kWh(balance.bufferStorageWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                    {balance.generatorHeatWh > 0.1 ? ((balance.bufferStorageWh / balance.generatorHeatWh) * 100).toFixed(1) : '0.0'} %
+                  </td>
+                </tr>
+              )}
+              <tr className="text-gray-400">
+                <td className="border border-gray-200 px-2 py-1 pl-5 italic">Rest (numerische Abweichung)</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">
+                  {kWh(balance.waterSideResidualWh)}
+                </td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">
+                  {balance.generatorHeatWh > 0.1 ? ((balance.waterSideResidualWh / balance.generatorHeatWh) * 100).toFixed(1) : '0.0'} %
+                </td>
+              </tr>
+
+              {/* Room side */}
+              <tr className="font-semibold bg-slate-50">
+                <td className="border border-gray-200 px-2 py-1">Raumseite: Wärmeeintrag</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-green-700">
+                  {kWh(balance.radiatorHeatWh + balance.externalHeatWh)}
+                </td>
+                <td className="border border-gray-200 px-2 py-1" />
+              </tr>
+              <tr>
+                <td className="border border-gray-200 px-2 py-1 pl-5">→ Verlust über Gebäudehülle (tatsächlicher Bedarf)</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-red-600">
+                  −{kWh(balance.envelopeLossWh)}
+                </td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                  {balance.radiatorHeatWh + balance.externalHeatWh > 0.1
+                    ? ((balance.envelopeLossWh / (balance.radiatorHeatWh + balance.externalHeatWh)) * 100).toFixed(1) : '0.0'} %
+                </td>
+              </tr>
+              {Math.abs(balance.roomStorageWh) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5">→ in Raumluft/Bauteilen gespeichert</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-blue-600">
+                    −{kWh(balance.roomStorageWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                    {balance.radiatorHeatWh + balance.externalHeatWh > 0.1
+                      ? ((balance.roomStorageWh / (balance.radiatorHeatWh + balance.externalHeatWh)) * 100).toFixed(1) : '0.0'} %
+                  </td>
+                </tr>
+              )}
+              {Math.abs(balance.pipeStorageWh) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5">→ im Rohrwasser gespeichert</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-cyan-600">
+                    −{kWh(balance.pipeStorageWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                    {balance.radiatorHeatWh + balance.externalHeatWh > 0.1
+                      ? ((balance.pipeStorageWh / (balance.radiatorHeatWh + balance.externalHeatWh)) * 100).toFixed(1) : '0.0'} %
+                  </td>
+                </tr>
+              )}
+              {Math.abs(balance.externalHeatWh) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5">+ Fremdwärmequellen</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-amber-600">
+                    +{kWh(balance.externalHeatWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1" />
+                </tr>
+              )}
+              <tr className="text-gray-400">
+                <td className="border border-gray-200 px-2 py-1 pl-5 italic">Rest (numerische Abweichung)</td>
+                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">
+                  {kWh(balance.roomSideResidualWh)}
+                </td>
+                <td className="border border-gray-200 px-2 py-1" />
+              </tr>
+            </tbody>
+          </table>
+        )}
+        <p className="text-xs text-gray-400 -mt-3 mb-4">
+          Das Rohrwasser ist im Modell thermisch an den Raum gekoppelt (C_eff = Raumkapazität + Rohrinhalt),
+          daher erscheint es auf der Raumseite. Ein Rest &gt; 5 % auf der Wasserseite deutet auf die
+          quasistationäre Vorlauftemperatur-Annahme ohne Pufferspeicher hin.
+        </p>
+
         {/* Radiator table */}
         <table className="w-full text-xs border-collapse mb-4">
           <thead>

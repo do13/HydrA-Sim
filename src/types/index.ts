@@ -55,11 +55,19 @@ export type ExternalHeatSource = {
 
 export type PipeData = Record<string, unknown> & {
   innerDiameter: number; // mm
-  length: number; // m (single; doubled internally for supply+return)
+  length: number; // m (single rail; `both` edges are doubled internally for supply+return)
   labelOffsetX?: number; // flow-coordinate offset for draggable label
   labelOffsetY?: number;
   zetaValue?: number; // local resistance coefficient (dimensionless), e.g. for fittings
+  /**
+   * Fluid rail of this pipe. Derived from the connected handle IDs, only set as an
+   * explicit override. `both` (default) = single-line representation of VL + RL.
+   */
+  rail?: PipeRail;
 };
+
+/** Fluid rail of a pipe edge. `both` = VL and RL drawn as one line (legacy). */
+export type PipeRail = 'vl' | 'rl' | 'both';
 
 /** Legacy: Parallel buffer storage + heat generator combined (kept for migration) */
 export type BufferSourceData = Record<string, unknown> & {
