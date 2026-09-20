@@ -150,28 +150,36 @@ export function getGeneratorSensorTemp(
   return nodeReturnTemps.get(sensor.nodeId) ?? bufferTemps[bufferTemps.length - 1] ?? supplyTemp;
 }
 
-/** Proportional-Integral controller for variable generator power.
- * Anti-windup: integral freezes when output is saturated in the deepening direction. */
+/**
+ * Reiner I-Regler für die variable Erzeugerleistung (der P-Anteil entfällt).
+ *
+ * Die Leistung folgt ausschließlich dem aufintegrierten Regelfehler. Auslegung
+ * über die Integralzeit: `integralTime` ist diejenige Zeit, in der die Leistung
+ * bei 1 K Regelabweichung von 0 auf die Maximalleistung läuft
+ * (Ki = maxPower / integralTime [W je K·s]).
+ *
+ * Anti-Windup: der Integrator friert ein, wenn die Stellgröße in Richtung des
+ * Regelfehlers an der Grenze liegt.
+ *
+ * @param integral aufintegrierter Regelfehler [K·s]
+ */
 export function computeVariablePower(
   sensorTemp: number,
   targetTemp: number,
-  proportionalBand: number,
   integralTime: number,
   maxPower: number,
   minPower: number,
   integral: number,
   dt: number
 ): { power: number; newIntegral: number } {
-  const band = Math.max(0.1, proportionalBand);
+  const Ti = Math.max(1, integralTime);
+  const Ki = maxPower / Ti; // W je (K·s)
   const error = targetTemp - sensorTemp;
-  const Kp = maxPower / band;
-  const Ki = integralTime > 0 ? Kp / Math.max(1, integralTime) : 0;
 
-  const pRaw = Kp * error + Ki * integral;
-  const power = Math.max(minPower, Math.min(maxPower, pRaw));
+  const power = Math.max(minPower, Math.min(maxPower, Ki * integral));
 
-  const saturatedHigh = pRaw >= maxPower && error > 0;
-  const saturatedLow  = pRaw <= minPower && error < 0;
+  const saturatedHigh = power >= maxPower && error > 0;
+  const saturatedLow  = power <= minPower && error < 0;
   const newIntegral = (saturatedHigh || saturatedLow) ? integral : integral + error * dt;
 
   return { power, newIntegral };

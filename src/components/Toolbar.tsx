@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ExternalHeatModal } from './ExternalHeatModal';
 import type { GlobalParams, HydraNodeKind } from '../types';
+import { MBAR, mbarToPa, paToMbar } from '../utils/units';
 
 const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: string }[] = [
   { kind: 'source',         label: 'Wärmequelle',     icon: '🔥', colorCls: 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100' },
@@ -112,10 +113,10 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
         <p className="text-xs text-gray-400 -mt-1">Grenzen für automatischen kVs-Abgleich</p>
         <NumField
           label="Max. Δp Heizfläche"
-          value={globalParams.kvsMaxDpRadiator}
-          onChange={v => onUpdateGlobal({ kvsMaxDpRadiator: v })}
-          min={500} max={100000} step={500}
-          unit="Pa"
+          value={paToMbar(globalParams.kvsMaxDpRadiator)}
+          onChange={v => onUpdateGlobal({ kvsMaxDpRadiator: mbarToPa(v) })}
+          min={5} max={1000} step={5}
+          unit={MBAR}
         />
         <NumField
           label="Max. Volumenstrom"

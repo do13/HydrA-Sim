@@ -1,0 +1,824 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "radiator-1789935914950",
+      "type": "radiator",
+      "position": {
+        "x": 580,
+        "y": 80
+      },
+      "data": {
+        "label": "DG Kind",
+        "nominalPower": 2258,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 35,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914952",
+      "type": "radiator",
+      "position": {
+        "x": 410,
+        "y": -200
+      },
+      "data": {
+        "label": "DG Kochen",
+        "nominalPower": 1509,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 25,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914954",
+      "type": "radiator",
+      "position": {
+        "x": 580,
+        "y": 310
+      },
+      "data": {
+        "label": "DG Schlafen",
+        "nominalPower": 2258,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 30,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914956",
+      "type": "radiator",
+      "position": {
+        "x": 410,
+        "y": 30
+      },
+      "data": {
+        "label": "DG Bad",
+        "nominalPower": 1006,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 17,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914958",
+      "type": "radiator",
+      "position": {
+        "x": 410,
+        "y": -430
+      },
+      "data": {
+        "label": "DG Wohnen",
+        "nominalPower": 4013,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 45,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914961",
+      "type": "tee",
+      "position": {
+        "x": -190,
+        "y": 10
+      },
+      "data": {
+        "label": "Keller",
+        "description": "Abzweig Keller"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914963",
+      "type": "tee",
+      "position": {
+        "x": 30,
+        "y": 10
+      },
+      "data": {
+        "label": "DG",
+        "description": "Nach Strangleitung"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914965",
+      "type": "tee",
+      "position": {
+        "x": 160,
+        "y": 10
+      },
+      "data": {
+        "label": "Junction"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914967",
+      "type": "tee",
+      "position": {
+        "x": 110,
+        "y": 240
+      },
+      "data": {
+        "label": "Junction"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false
+    },
+    {
+      "id": "tee-1789935914969",
+      "type": "tee",
+      "position": {
+        "x": 190,
+        "y": 420
+      },
+      "data": {
+        "label": "Junction"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      }
+    },
+    {
+      "id": "heat-generator-1789935914971",
+      "type": "heat-generator",
+      "position": {
+        "x": -550,
+        "y": -140
+      },
+      "data": {
+        "label": "Wärmeerzeuger",
+        "mode": "variable",
+        "maxPower": 12000,
+        "minPower": 2000,
+        "targetTemp": 48,
+        "integralTime": 1000,
+        "sensor": {
+          "type": "node-supply",
+          "nodeId": "heat-generator-1789935914971"
+        },
+        "onTemp": 55,
+        "offTemp": 65,
+        "pumpMode": "constant-pressure",
+        "pumpMinFlow": 0.3,
+        "pumpMaxFlow": 1,
+        "pumpConstantFlow": 0.6,
+        "minFlowM3h": 0.05,
+        "lockoutPeriods": [],
+        "defrostEvents": [],
+        "pumpConstantPressure": 20000,
+        "pumpMaxHead": 6,
+        "pumpMaxPower": 40,
+        "pumpApplyCurveLimit": true
+      },
+      "measured": {
+        "width": 150,
+        "height": 169
+      },
+      "selected": true,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914973",
+      "type": "tee",
+      "position": {
+        "x": -210,
+        "y": 100
+      },
+      "data": {
+        "label": "Keller"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914975",
+      "type": "tee",
+      "position": {
+        "x": -90,
+        "y": 630
+      },
+      "data": {
+        "label": "EG1"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914977",
+      "type": "tee",
+      "position": {
+        "x": -130,
+        "y": 970
+      },
+      "data": {
+        "label": "EG2"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914979",
+      "type": "radiator",
+      "position": {
+        "x": 390,
+        "y": 560
+      },
+      "data": {
+        "label": "EG WZ1",
+        "nominalPower": 2300,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 35,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914980",
+      "type": "radiator",
+      "position": {
+        "x": 560,
+        "y": 570
+      },
+      "data": {
+        "label": "EG WZ2",
+        "nominalPower": 1800,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 30,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914982",
+      "type": "radiator",
+      "position": {
+        "x": 740,
+        "y": 570
+      },
+      "data": {
+        "label": "EG WZ3",
+        "nominalPower": 2500,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 40,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1789935914985",
+      "type": "tee",
+      "position": {
+        "x": 170,
+        "y": 720
+      },
+      "data": {
+        "label": "Junction"
+      },
+      "measured": {
+        "width": 62,
+        "height": 56
+      },
+      "selected": false
+    },
+    {
+      "id": "radiator-1789935914987",
+      "type": "radiator",
+      "position": {
+        "x": 360,
+        "y": 800
+      },
+      "data": {
+        "label": "EG Küche",
+        "nominalPower": 900,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 8,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914990",
+      "type": "radiator",
+      "position": {
+        "x": 360,
+        "y": 1030
+      },
+      "data": {
+        "label": "EG Bad",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 20,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914992",
+      "type": "radiator",
+      "position": {
+        "x": 140,
+        "y": 1250
+      },
+      "data": {
+        "label": "EG Kind",
+        "nominalPower": 1800,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 38,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1789935914997",
+      "type": "radiator",
+      "position": {
+        "x": 350,
+        "y": 1270
+      },
+      "data": {
+        "label": "EG Büro",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 33,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "buffer-1789935914999",
+      "type": "buffer",
+      "position": {
+        "x": -670,
+        "y": 180
+      },
+      "data": {
+        "label": "Pufferspeicher",
+        "topology": "series-return",
+        "bufferVolume": 100,
+        "bufferLayers": 10,
+        "bufferInitTemp": 40,
+        "bufferHeatLoss": 5,
+        "turbulenceFactor": 0.02
+      },
+      "measured": {
+        "width": 212,
+        "height": 152
+      },
+      "selected": false
+    }
+  ],
+  "edges": [
+    {
+      "id": "pipe-1789936152309",
+      "source": "tee-1789935914961",
+      "target": "tee-1789935914963",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 5,
+        "zetaValue": 2
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936228905",
+      "source": "tee-1789935914965",
+      "target": "radiator-1789935914958",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 14,
+        "length": 2,
+        "labelOffsetX": 0.7209644357301123,
+        "labelOffsetY": 0
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936230721",
+      "source": "tee-1789935914965",
+      "target": "radiator-1789935914952",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 14,
+        "length": 2
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936233606",
+      "source": "tee-1789935914963",
+      "target": "tee-1789935914965",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 16,
+        "length": 2,
+        "zetaValue": 0.5
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936269682",
+      "source": "tee-1789935914963",
+      "target": "tee-1789935914967",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 16,
+        "length": 2,
+        "zetaValue": 0.5
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936279082",
+      "source": "tee-1789935914967",
+      "target": "radiator-1789935914956",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 2,
+        "labelOffsetX": -0.7209644357301123,
+        "labelOffsetY": 0
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936289552",
+      "source": "tee-1789935914967",
+      "target": "tee-1789935914969",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 16,
+        "length": 4
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936295647",
+      "source": "tee-1789935914969",
+      "target": "radiator-1789935914950",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 14,
+        "length": 3
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936297756",
+      "source": "tee-1789935914969",
+      "target": "radiator-1789935914954",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 14,
+        "length": 3
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936567320",
+      "source": "tee-1789935914961",
+      "target": "tee-1789935914973",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 1,
+        "zetaValue": 1,
+        "labelOffsetX": 38.95814544838461,
+        "labelOffsetY": 4.328682827598291
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936607889",
+      "source": "tee-1789935914973",
+      "target": "tee-1789935914975",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 2,
+        "labelOffsetX": 48.48124766910086,
+        "labelOffsetY": 214.70266824887523
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936622090",
+      "source": "tee-1789935914973",
+      "target": "tee-1789935914977",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 10,
+        "zetaValue": 4,
+        "labelOffsetX": 8.657365655196582,
+        "labelOffsetY": 273.57275470421195
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936722302",
+      "source": "tee-1789935914975",
+      "target": "radiator-1789935914979",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 12,
+        "length": 2,
+        "zetaValue": 1,
+        "labelOffsetX": 152.89795937906578,
+        "labelOffsetY": -47.9679872561775
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936734771",
+      "source": "tee-1789935914975",
+      "target": "tee-1789935914985",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 12,
+        "length": 4,
+        "labelOffsetX": 89.40383142507393,
+        "labelOffsetY": 2.0791588703505566
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936745656",
+      "source": "tee-1789935914985",
+      "target": "radiator-1789935914980",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 2,
+        "labelOffsetX": 236.8419370773764,
+        "labelOffsetY": 86.94197690182172
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936748190",
+      "source": "tee-1789935914985",
+      "target": "radiator-1789935914982",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 5,
+        "labelOffsetX": 332.7779115897314,
+        "labelOffsetY": 86.94197690182173,
+        "zetaValue": 1
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936778894",
+      "source": "tee-1789935914975",
+      "target": "radiator-1789935914987",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 5,
+        "labelOffsetX": 133.06616770243562,
+        "labelOffsetY": 133.06616770243562
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936848677",
+      "source": "tee-1789935914977",
+      "target": "radiator-1789935914990",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 2
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936851988",
+      "source": "tee-1789935914977",
+      "target": "radiator-1789935914997",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 5,
+        "labelOffsetX": 0,
+        "labelOffsetY": -1.0395794351752783
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936853986",
+      "source": "tee-1789935914977",
+      "target": "radiator-1789935914992",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 5
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1789936887891",
+      "source": "buffer-1789935914999",
+      "target": "heat-generator-1789935914971",
+      "sourceHandle": "out",
+      "targetHandle": "cold-in",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 5
+      }
+    },
+    {
+      "id": "pipe-1789936890877",
+      "source": "heat-generator-1789935914971",
+      "target": "tee-1789935914961",
+      "sourceHandle": "hot-out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 10,
+        "zetaValue": 1.5
+      },
+      "selected": false
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -5,
+    "simDuration": 10000,
+    "timeStep": 30,
+    "valveActuatorTime": 600,
+    "designSupplyTemp": 60,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 3,
+    "externalHeatSources": []
+  }
+}

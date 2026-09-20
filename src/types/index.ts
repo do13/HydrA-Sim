@@ -128,10 +128,14 @@ export type HeatGeneratorData = Record<string, unknown> & {
   mode: 'variable' | 'on-off' | 'constant';
   maxPower: number;         // W
   minPower: number;         // W (lower modulation limit; 0 = hard on/off)
-  // Variable mode: proportional controller to target temperature
+  // Variable mode: integral controller to target temperature
   targetTemp: number;       // °C
-  proportionalBand: number; // K (full range 0→maxPower, defines Kp)
-  integralTime: number;     // s (integral time Ti; 0 = pure P control)
+  /**
+   * @deprecated Der P-Anteil entfällt – die Regelung ist ein reiner I-Regler.
+   * Das Feld bleibt nur für ältere Dateien erhalten und wird nicht mehr benutzt.
+   */
+  proportionalBand?: number;
+  integralTime: number;     // s (Integralzeit Ti)
   sensor: GeneratorSensor;
   // On-off mode
   onTemp: number;           // °C (turn on when sensor < onTemp)
@@ -285,9 +289,9 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           maxPower: 8000,
           minPower: 0,
           targetTemp: 65,
-          proportionalBand: 5,
           integralTime: 120,
-          sensor: { type: 'buffer-layer', layerIndex: 9 },
+          // Startauswahl: der Erzeuger regelt seine eigene Vorlauftemperatur
+          sensor: { type: 'node-supply', nodeId: id },
           onTemp: 55,
           offTemp: 65,
           pumpMode: 'constant',

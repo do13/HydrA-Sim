@@ -3,6 +3,7 @@ import type { NodeProps } from '@xyflow/react';
 import type { HeatGeneratorNodeT, HeatGeneratorData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
+import { formatPressure } from '../../utils/units';
 
 export function HeatGeneratorNode({ data, selected, id }: NodeProps<HeatGeneratorNodeT>) {
   const d = data as HeatGeneratorData;
@@ -71,7 +72,7 @@ export function HeatGeneratorNode({ data, selected, id }: NodeProps<HeatGenerato
         )}
         {supplyPressure !== undefined && (
           <div className="text-xs text-gray-400 mt-0.5">
-            {(supplyPressure / 1000).toFixed(1)} kPa
+            {formatPressure(supplyPressure)}
           </div>
         )}
       </div>

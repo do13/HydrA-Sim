@@ -5,6 +5,7 @@ import type { BufferSourceNodeT, BufferSourceData, BufferNodeT, BufferData } fro
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
 import { useTopology } from '../../context/TopologyContext';
+import { formatPressure } from '../../utils/units';
 
 // ── New buffer node (topology-aware) ─────────────────────────────────────────
 
@@ -253,7 +254,7 @@ export function BufferSourceNode({ data, selected, id }: NodeProps<BufferSourceN
         </div>
         {supplyPressure !== undefined && (
           <div className="text-xs text-center text-gray-400 mt-0.5">
-            {(supplyPressure / 1000).toFixed(1)} kPa
+            {formatPressure(supplyPressure)}
           </div>
         )}
       </div>

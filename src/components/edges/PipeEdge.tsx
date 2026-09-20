@@ -3,6 +3,7 @@ import type { EdgeProps } from '@xyflow/react';
 import type { PipeEdgeData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTopology } from '../../context/TopologyContext';
+import { formatPressure } from '../../utils/units';
 
 // ── Leitungsfarbe nach Fluid-Rolle (Phase 15) ────────────────────────────────
 const RAIL_COLOURS = {
@@ -97,9 +98,7 @@ export function PipeEdge({
             )}
             {pressureDrop !== undefined && (
               <span className="block text-orange-500">
-                Δp {pressureDrop < 1000
-                  ? `${pressureDrop.toFixed(0)} Pa`
-                  : `${(pressureDrop / 1000).toFixed(2)} kPa`}
+                Δp {formatPressure(pressureDrop)}
               </span>
             )}
           </div>

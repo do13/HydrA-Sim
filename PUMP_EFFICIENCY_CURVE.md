@@ -16,7 +16,7 @@ Die Kennlinie einer Zentrifugalpumpe folgt ungefähr einer quadratischen Kurve:
 $$\Delta p = p_{max} \cdot \left(1 - \left(\frac{Q}{Q_{rated}}\right)^2\right)$$
 
 wobei:
-- $p_{max}$ = maximale Förderhöhe bei Durchfluss = 0 (z.B. 6 m ≈ 60 kPa)
+- $p_{max}$ = maximale Förderhöhe bei Durchfluss = 0 (z.B. 6 m ≈ 600 mBar)
 - $Q_{rated}$ = Bemessungsdurchfluss bei Maximalleistung = $P_{max} / p_{max}$
 
 ### Leistungslimit
@@ -74,7 +74,7 @@ Datei: `examples/high_efficiency_pump.json`
 
 **Erwarteter Betriebspunkt:**
 - Gesamtdurchfluss: ~0,2-0,3 m³/h
-- Verfügbarer Druck: ~40-50 kPa (4-5 m Wassersäule)
+- Verfügbarer Druck: ~400-500 mBar (4-5 m Wassersäule)
 - Leistungsaufnahme: ~25-40 W
 
 ## Diagramm-Interpretation

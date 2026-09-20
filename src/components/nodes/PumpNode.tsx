@@ -2,6 +2,7 @@ import { Handle, Position } from '@xyflow/react';
 import type { NodeProps } from '@xyflow/react';
 import type { PumpNodeT } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
+import { formatPressure } from '../../utils/units';
 
 export function PumpNode({ id, data, selected }: NodeProps<PumpNodeT>) {
   const hydraulics = useHydraulics();
@@ -9,7 +10,7 @@ export function PumpNode({ id, data, selected }: NodeProps<PumpNodeT>) {
   
   let desc: string;
   if (data.mode === 'constant-pressure') {
-    desc = `${(data.constantPressure / 1000).toFixed(1)} kPa`;
+    desc = formatPressure(data.constantPressure);
   } else if (data.mode === 'constant-flow') {
     desc = `${data.constantFlow} m³/h`;
   } else {

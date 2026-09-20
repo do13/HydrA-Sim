@@ -260,10 +260,13 @@ export function runSimulation(
 
     // Abtauvorgang (Pause → Entzug → Pause): zeitgesteuerte Vorgabe, gilt daher
     // sofort in diesem Schritt – Vorlauf, Snapshot und Bilanz passen zusammen.
+    // Der Regler-Integrator wird dabei auf 0 gehalten, damit er nach dem Abtauen
+    // wieder bei null startet (kein Windup über die Störung hinweg).
     const defrost = getDefrostState(genData?.defrostEvents, timeSec);
     if (genData && defrost.active) {
       generatorPowerW = defrost.powerW;
       generatorOn = false;
+      generatorIntegral = 0;
     }
 
     const supplyTemp = getSupplyTemp();
@@ -450,9 +453,9 @@ export function runSimulation(
           generatorPowerW = genData.maxPower; generatorOn = true;
         }
       } else {
-        // variable: PI controller
+        // variable: reiner I-Regler
         const piResult = computeVariablePower(
-          sensorTemp, genData.targetTemp, genData.proportionalBand,
+          sensorTemp, genData.targetTemp,
           (genData.integralTime as number) ?? 120,
           genData.maxPower, genData.minPower,
           generatorIntegral, dt

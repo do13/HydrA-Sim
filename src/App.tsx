@@ -33,6 +33,7 @@ import { runSimulation, type SimulationResult, type EnergyBalance } from './engi
 import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash, migrateNetwork } from './utils/export';
+import { formatPressure } from './utils/units';
 
 import {
   createDefaultNode,
@@ -522,7 +523,7 @@ function FlowApp() {
             ) : (
               <>
                 <span className="font-semibold">Hydraulik (t=0)</span>
-                <span>Pumpe: {(hydraulicResult.pumpPressurePa / 1000).toFixed(2)} kPa</span>
+                <span>Pumpe: {formatPressure(hydraulicResult.pumpPressurePa)}</span>
                 <span>Gesamt: {hydraulicResult.totalFlowM3h.toFixed(3)} m³/h</span>
                 {hydraulicResult.radiatorFlows.map(r => {
                   const n = nodes.find(x => x.id === r.nodeId);

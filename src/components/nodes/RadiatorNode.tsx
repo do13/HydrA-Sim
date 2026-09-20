@@ -3,6 +3,7 @@ import type { NodeProps } from '@xyflow/react';
 import type { RadiatorNodeT, HydraNode, RadiatorData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
+import { formatPressure } from '../../utils/units';
 
 export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
   // effectiveHydraulics already reflects the timeline point when one is selected
@@ -68,7 +69,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
               <div className="text-amber-600">RL {hydRad.returnTemp.toFixed(1)} °C</div>
             )}
             <div className="text-indigo-600">{hydRad.flowM3h.toFixed(3)} m³/h</div>
-            <div className="text-gray-500">Δp {(hydRad.availablePressurePa / 1000).toFixed(2)} kPa</div>
+            <div className="text-gray-500">Δp {formatPressure(hydRad.availablePressurePa)}</div>
             {simRad?.valvePos !== undefined && (
               <div className="flex items-center gap-1 justify-center">
                 <div className="w-16 h-1.5 rounded bg-gray-200 overflow-hidden">

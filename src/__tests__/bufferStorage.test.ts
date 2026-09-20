@@ -107,61 +107,59 @@ describe('bufferStorage – generatorOnOffPower', () => {
   });
 });
 
-// ── PI controller (computeVariablePower) ──────────────────────────────────────
+// ── I controller (computeVariablePower) ─────────────────────────────────────
 
-describe('computeVariablePower – PI controller', () => {
-  const band = 5;     // K
+describe('computeVariablePower – reiner I-Regler', () => {
   const Ti   = 120;   // s
   const maxP = 8000;  // W
   const minP = 0;
   const dt   = 60;    // s
 
-  it('full power when sensor far below target', () => {
-    const { power } = computeVariablePower(30, 65, band, Ti, maxP, minP, 0, dt);
-    expect(power).toBe(maxP);
-  });
-
-  it('zero power when sensor above target (P-only, no integral)', () => {
-    const { power } = computeVariablePower(70, 65, band, 0, maxP, minP, 0, dt);
+  it('ohne aufintegrierten Fehler ist die Leistung 0 (kein P-Anteil)', () => {
+    const { power } = computeVariablePower(30, 65, Ti, maxP, minP, 0, dt);
     expect(power).toBe(0);
   });
 
-  it('integral accumulates over multiple steps to reduce steady-state error', () => {
-    let integral = 0;
-    // Small error: sensor at target-1 K (P alone gives only ~1600 W)
-    for (let i = 0; i < 50; i++) {
-      const r = computeVariablePower(64, 65, band, Ti, maxP, minP, integral, dt);
-      integral = r.newIntegral;
-    }
-    const { power } = computeVariablePower(64, 65, band, Ti, maxP, minP, integral, dt);
-    // After 50 steps of 60s at 1K error, integral should push power above pure-P value
-    const purePower = (1 / band) * maxP; // = 1600 W
-    expect(power).toBeGreaterThan(purePower);
+  it('erreicht volle Leistung, sobald der Fehler aufintegriert ist', () => {
+    // 35 K Abweichung: ein Schritt mit 60 s ergibt Integral 2100 K·s
+    const first = computeVariablePower(30, 65, Ti, maxP, minP, 0, dt);
+    expect(first.newIntegral).toBeCloseTo(35 * dt, 9);
+    const second = computeVariablePower(30, 65, Ti, maxP, minP, first.newIntegral, dt);
+    expect(second.power).toBe(maxP);
   });
 
-  it('anti-windup: integral does not grow when output is saturated at max', () => {
+  it('Integralzeit bestimmt die Anstiegsgeschwindigkeit (1 K → 100 % in Ti)', () => {
+    // 1 K Abweichung: nach Ti Sekunden ist die Leistung auf Maximum gelaufen
+    let integral = 0;
+    for (let t = 0; t < Ti; t += dt) {
+      integral = computeVariablePower(64, 65, Ti, maxP, minP, integral, dt).newIntegral;
+    }
+    const { power } = computeVariablePower(64, 65, Ti, maxP, minP, integral, dt);
+    expect(power).toBe(maxP);
+  });
+
+  it('anti-windup: Integral wächst nicht weiter, wenn die Leistung gesättigt ist', () => {
     let integral = 0;
     for (let i = 0; i < 20; i++) {
-      const r = computeVariablePower(20, 65, band, Ti, maxP, minP, integral, dt);
+      const r = computeVariablePower(20, 65, Ti, maxP, minP, integral, dt);
       integral = r.newIntegral;
     }
     const integralAfter20 = integral;
     for (let i = 0; i < 20; i++) {
-      const r = computeVariablePower(20, 65, band, Ti, maxP, minP, integral, dt);
+      const r = computeVariablePower(20, 65, Ti, maxP, minP, integral, dt);
       integral = r.newIntegral;
     }
-    // Integral should stop growing once saturated (anti-windup)
     expect(integral).toBeCloseTo(integralAfter20, 0);
   });
 
-  it('minPower is respected', () => {
+  it('minPower wird nicht unterschritten', () => {
     const minPower = 2000;
-    const { power } = computeVariablePower(70, 65, band, Ti, maxP, minPower, 0, dt);
-    expect(power).toBeGreaterThanOrEqual(minPower);
+    const { power } = computeVariablePower(65, 65, Ti, maxP, minPower, 0, dt);
+    expect(power).toBe(minPower);
   });
 
   it('returns numeric newIntegral', () => {
-    const { newIntegral } = computeVariablePower(60, 65, band, Ti, maxP, minP, 0, dt);
+    const { newIntegral } = computeVariablePower(60, 65, Ti, maxP, minP, 0, dt);
     expect(isNaN(newIntegral)).toBe(false);
   });
 });

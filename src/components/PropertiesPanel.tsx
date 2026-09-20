@@ -24,6 +24,7 @@ import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
 import { computeRadiatorHeat } from '../engine/thermodynamics';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
+import { MBAR, mbarToPa, paToMbar } from '../utils/units';
 
 interface Props {
   selectedNode: HydraNode | null;
@@ -166,7 +167,8 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
         </Field>
         {data.mode === 'constant-pressure' && (
           <Field label="Förderdruck">
-            <NumInput value={data.constantPressure} onChange={v => onUpdate({ constantPressure: v })} min={0} max={200000} step={500} unit="Pa" />
+            <NumInput value={paToMbar(data.constantPressure)} onChange={v => onUpdate({ constantPressure: mbarToPa(v) })}
+              min={0} max={2000} step={5} unit={MBAR} />
           </Field>
         )}
         {(data.mode === 'constant-flow' || data.mode === 'proportional-pressure') && (
@@ -512,14 +514,17 @@ function BufferSourcePanel({ data, onUpdate }: { data: BufferSourceData; onUpdat
 // ── Phase 13 panels ──────────────────────────────────────────────────────────
 
 function SensorField({
-  label, sensor, bufferLayers, allNodes, onChange,
+  label, sensor, bufferLayers, allNodes, onChange, preferredNodeId,
 }: {
   label: string;
   sensor: GeneratorSensor;
   bufferLayers: number;
   allNodes: HydraNode[];
   onChange: (s: GeneratorSensor) => void;
+  /** Knoten, der bei Auswahl eines Knoten-Sensors voreingestellt wird (z. B. der Erzeuger selbst). */
+  preferredNodeId?: string;
 }) {
+  const firstNodeId = preferredNodeId ?? allNodes[0]?.id ?? '';
   return (
     <Field label={label}>
       <div className="flex flex-col gap-1">
@@ -545,7 +550,7 @@ function SensorField({
         <label className="flex items-center gap-1 text-xs">
           <input type="radio" name={`sensor-${label}`} value="node"
             checked={sensor.type === 'node'}
-            onChange={() => onChange({ type: 'node', nodeId: allNodes[0]?.id ?? '' })}
+            onChange={() => onChange({ type: 'node', nodeId: firstNodeId })}
           />
           Knoten – Rücklauftemperatur (RL)
         </label>
@@ -563,7 +568,7 @@ function SensorField({
         <label className="flex items-center gap-1 text-xs">
           <input type="radio" name={`sensor-${label}`} value="node-supply"
             checked={sensor.type === 'node-supply'}
-            onChange={() => onChange({ type: 'node-supply', nodeId: allNodes[0]?.id ?? '' })}
+            onChange={() => onChange({ type: 'node-supply', nodeId: firstNodeId })}
           />
           Knoten – Vorlauftemperatur (VL)
         </label>
@@ -692,11 +697,12 @@ function DefrostTable({ events, onChange }: {
 }
 
 function HeatGeneratorPanel({
-  data, onUpdate, allNodes,
-}: { data: HeatGeneratorData; onUpdate: (p: Record<string, unknown>) => void; allNodes: HydraNode[] }) {
+  nodeId, data, onUpdate, allNodes,
+}: { nodeId: string; data: HeatGeneratorData; onUpdate: (p: Record<string, unknown>) => void; allNodes: HydraNode[] }) {
   const bufferNode = allNodes.find(n => n.type === 'buffer');
   const bufLayers = bufferNode ? (bufferNode.data as BufferData).bufferLayers : 10;
-  const sensor = data.sensor ?? { type: 'buffer-layer', layerIndex: bufLayers - 1 };
+  // Startauswahl: der Erzeuger regelt standardmäßig seine eigene Vorlauftemperatur
+  const sensor = data.sensor ?? { type: 'node-supply' as const, nodeId };
 
   return (
     <>
@@ -714,7 +720,7 @@ function HeatGeneratorPanel({
         <Field label="Modus">
           <select value={data.mode} onChange={e => onUpdate({ mode: e.target.value })}
             className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
-            <option value="variable">Variable Leistung (Proportionalregler)</option>
+            <option value="variable">Variable Leistung (I-Regler)</option>
             <option value="on-off">Ein/Aus (Zweipunktregler)</option>
             <option value="constant">Konstante Leistung</option>
           </select>
@@ -729,18 +735,19 @@ function HeatGeneratorPanel({
 
       {data.mode === 'variable' && (
         <Section title="Variable Leistung – Regelung">
+          <p className="text-xs text-gray-400 -mt-1">
+            Reiner I-Regler: die Leistung läuft bei 1 K Regelabweichung in Ti Sekunden
+            von 0 auf 100 %.
+          </p>
           <Field label="Zieltemperatur">
             <NumInput value={data.targetTemp} onChange={v => onUpdate({ targetTemp: v })} min={20} max={95} step={1} unit="°C" />
           </Field>
-          <Field label="Proportionalband (P-Anteil)">
-            <NumInput value={data.proportionalBand} onChange={v => onUpdate({ proportionalBand: v })} min={0.5} max={20} step={0.5} unit="K" />
-          </Field>
           <Field label="Integralzeit Ti">
-            <NumInput value={(data.integralTime as number) ?? 120} onChange={v => onUpdate({ integralTime: v })} min={0} max={3600} step={10} unit="s" />
+            <NumInput value={(data.integralTime as number) ?? 120} onChange={v => onUpdate({ integralTime: v })} min={10} max={3600} step={10} unit="s" />
           </Field>
-          <p className="text-xs text-gray-400">Ti = 0 → reiner P-Regler. Empfehlung: 60–300 s.</p>
+          <p className="text-xs text-gray-400">Empfehlung: 60–600 s.</p>
           <SensorField label="Temperatursensor" sensor={sensor} bufferLayers={bufLayers}
-            allNodes={allNodes} onChange={s => onUpdate({ sensor: s })} />
+            allNodes={allNodes} preferredNodeId={nodeId} onChange={s => onUpdate({ sensor: s })} />
         </Section>
       )}
 
@@ -753,7 +760,7 @@ function HeatGeneratorPanel({
             <NumInput value={data.offTemp} onChange={v => onUpdate({ offTemp: v })} min={20} max={95} step={1} unit="°C" />
           </Field>
           <SensorField label="Temperatursensor" sensor={sensor} bufferLayers={bufLayers}
-            allNodes={allNodes} onChange={s => onUpdate({ sensor: s })} />
+            allNodes={allNodes} preferredNodeId={nodeId} onChange={s => onUpdate({ sensor: s })} />
         </Section>
       )}
 
@@ -776,8 +783,8 @@ function HeatGeneratorPanel({
         )}
         {data.pumpMode === 'constant-pressure' && (
           <Field label="Förderdruck">
-            <NumInput value={(data.pumpConstantPressure as number) ?? ((data.pumpMaxHead as number ?? 3) * 10000)}
-              onChange={v => onUpdate({ pumpConstantPressure: v })} min={500} max={200000} step={500} unit="Pa" />
+            <NumInput value={paToMbar((data.pumpConstantPressure as number) ?? ((data.pumpMaxHead as number ?? 3) * 10000))}
+              onChange={v => onUpdate({ pumpConstantPressure: mbarToPa(v) })} min={5} max={2000} step={5} unit={MBAR} />
           </Field>
         )}
         {(data.pumpMode === 'proportional-pressure' || data.pumpMode === 'constant-pressure') && (
@@ -1039,6 +1046,7 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         )}
         {selectedNode?.type === 'heat-generator' && (
           <HeatGeneratorPanel
+            nodeId={selectedNode.id}
             data={selectedNode.data as HeatGeneratorData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
             allNodes={allNodes}

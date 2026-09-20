@@ -15,16 +15,17 @@ function makeLoop(opts: {
   minFlowM3h?: number;
   defrostEvents?: DefrostEvent[];
   pumpConstantPressure?: number;
+  genMode?: 'constant' | 'variable';
 } = {}) {
   const o = {
     roomStartTemp: 15, minFlowM3h: 0, defrostEvents: [] as DefrostEvent[],
-    pumpConstantPressure: 8000, ...opts,
+    pumpConstantPressure: 8000, genMode: 'constant' as const, ...opts,
   };
 
   const gen = createDefaultNode('heat-generator', { x: 0, y: 200 });
   gen.id = 'gen';
   Object.assign(gen.data, {
-    mode: 'constant',
+    mode: o.genMode,
     maxPower: 4000,
     minPower: 0,
     pumpMode: 'constant-pressure',
@@ -61,6 +62,16 @@ const params: GlobalParams = {
 };
 
 // ── Abtauphasen (reine Funktion) ──────────────────────────────────────────────
+
+describe('Standardwerte des Wärmeerzeugers', () => {
+  it('Sensor startet auf der eigenen Knoten-Vorlauftemperatur', () => {
+    const gen = createDefaultNode('heat-generator', { x: 0, y: 0 });
+    const d = gen.data as { sensor?: unknown; minFlowM3h?: number; defrostEvents?: unknown[] };
+    expect(d.sensor).toEqual({ type: 'node-supply', nodeId: gen.id });
+    expect(d.minFlowM3h).toBe(0.05);
+    expect(d.defrostEvents).toEqual([]);
+  });
+});
 
 describe('getDefrostState', () => {
   const ev: DefrostEvent = {
@@ -208,5 +219,19 @@ describe('Abtauvorgang in der Simulation', () => {
     const { balance } = runSimulation(nodes, edges, params);
     expect(balance!.defrostExtractWh).toBe(0);
     expect(balance!.generatorHeatWh).toBeGreaterThan(0);
+  });
+
+  it('der Regler startet nach dem Abtauen wieder mit Integral 0', () => {
+    const { nodes, edges } = makeLoop({
+      roomStartTemp: 15, genMode: 'variable', defrostEvents: [defrost],
+    });
+    const { result } = runSimulation(nodes, edges, params);
+    const at = (sec: number) => result.find(p => p.time === sec)!;
+
+    // Vorgang endet bei 1800 s; der erste Schritt danach startet mit Leistung 0
+    expect(at(1860).buffer?.defrostActive).toBe(false);
+    expect(at(1860).buffer?.generatorPowerW).toBe(0);
+    // … und läuft dann wieder an
+    expect(at(1920).buffer?.generatorPowerW).toBeGreaterThan(0);
   });
 });
