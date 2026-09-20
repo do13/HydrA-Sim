@@ -1,0 +1,152 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "gen-1",
+      "type": "heat-generator",
+      "position": { "x": 80, "y": 400 },
+      "data": {
+        "label": "Wärmepumpe",
+        "description": "Erzeuger mit integrierter Pumpe (Konstantdruck). Abtauung um 00:30 und 01:15.",
+        "mode": "variable",
+        "maxPower": 4000,
+        "minPower": 0,
+        "targetTemp": 60,
+        "proportionalBand": 5,
+        "integralTime": 120,
+        "sensor": { "type": "buffer-layer", "layerIndex": 9 },
+        "onTemp": 50,
+        "offTemp": 60,
+        "pumpMode": "constant-pressure",
+        "pumpConstantPressure": 8000,
+        "pumpMinFlow": 0.3,
+        "pumpMaxFlow": 1.0,
+        "pumpConstantFlow": 0.5,
+        "pumpMaxHead": 6,
+        "pumpMaxPower": 40,
+        "pumpApplyCurveLimit": false,
+        "minFlowM3h": 0.05,
+        "lockoutPeriods": [],
+        "defrostEvents": [
+          {
+            "id": "defrost-1",
+            "startTime": 1800,
+            "pauseBefore": 120,
+            "extractPowerW": 3000,
+            "extractDuration": 600,
+            "pauseAfter": 120,
+            "pumpBoostPercent": 20
+          },
+          {
+            "id": "defrost-2",
+            "startTime": 4500,
+            "pauseBefore": 120,
+            "extractPowerW": 3000,
+            "extractDuration": 600,
+            "pauseAfter": 120,
+            "pumpBoostPercent": 20
+          }
+        ]
+      }
+    },
+    {
+      "id": "tee-vl",
+      "type": "tee",
+      "position": { "x": 420, "y": 210 },
+      "data": { "label": "Verteiler VL" }
+    },
+    {
+      "id": "rad-1",
+      "type": "radiator",
+      "position": { "x": 700, "y": 60 },
+      "data": {
+        "label": "HK Wohnzimmer",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 18,
+        "roomHeatCapacity": 500,
+        "roomHeatLoss": 15,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "rad-2",
+      "type": "radiator",
+      "position": { "x": 700, "y": 440 },
+      "data": {
+        "label": "HK Schlafzimmer",
+        "nominalPower": 1000,
+        "kVs": 0.3,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 18,
+        "roomHeatCapacity": 400,
+        "roomHeatLoss": 12,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "buf-1",
+      "type": "buffer",
+      "position": { "x": 300, "y": 400 },
+      "data": {
+        "label": "Reihenpuffer",
+        "description": "2-Anschluss-Puffer im Rücklauf. Der Eingang bleibt frei: hier tritt der implizite Heizkreisrücklauf ein. Der Ausgang speist den Erzeuger-Eingang (cold-in).",
+        "topology": "series-return",
+        "bufferVolume": 300,
+        "bufferLayers": 10,
+        "bufferInitTemp": 45,
+        "bufferHeatLoss": 5,
+        "turbulenceFactor": 0.02
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "p-vl-haupt",
+      "source": "gen-1",
+      "sourceHandle": "hot-out",
+      "target": "tee-vl",
+      "type": "pipe",
+      "data": { "innerDiameter": 20, "length": 3 }
+    },
+    {
+      "id": "p-rad-1",
+      "source": "tee-vl",
+      "sourceHandle": "a",
+      "target": "rad-1",
+      "type": "pipe",
+      "data": { "innerDiameter": 15, "length": 4 }
+    },
+    {
+      "id": "p-rad-2",
+      "source": "tee-vl",
+      "sourceHandle": "b",
+      "target": "rad-2",
+      "type": "pipe",
+      "data": { "innerDiameter": 15, "length": 6 }
+    },
+    {
+      "id": "p-rl-puffer-erzeuger",
+      "source": "buf-1",
+      "sourceHandle": "out",
+      "target": "gen-1",
+      "targetHandle": "cold-in",
+      "type": "pipe",
+      "data": { "innerDiameter": 22, "length": 2 }
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -5,
+    "simDuration": 7200,
+    "timeStep": 60,
+    "valveActuatorTime": 600,
+    "designSupplyTemp": 70,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 3,
+    "externalHeatSources": []
+  }
+}

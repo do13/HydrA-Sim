@@ -17,7 +17,9 @@ import type {
   TeeData,
   GeneratorSensor,
   LockoutPeriod,
+  DefrostEvent,
 } from '../types';
+import { createDefrostEvent } from '../types';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
 import { computeRadiatorHeat } from '../engine/thermodynamics';
@@ -613,6 +615,82 @@ function LockoutTable({ periods, onChange }: {
   );
 }
 
+const secToHHMM = (sec: number) => {
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+const hhmmToSec = (s: string) => {
+  const [h, m] = s.split(':').map(Number);
+  return ((h || 0) * 3600 + (m || 0) * 60);
+};
+
+/**
+ * Abtauvorgänge bearbeiten.
+ *
+ * Ein Vorgang ist zeitlich in drei Abschnitte gegliedert (Pause → Entzug →
+ * Pause). Während der Pausen läuft die Umwälzpumpe weiter, die Leistung ist 0;
+ * während des Entzugs wird dem Umlaufwasser die angegebene Leistung entzogen
+ * (der Vorlauf wird kälter als der Rücklauf) und der Sollwert der
+ * Erzeugerpumpe um den Boost angehoben.
+ */
+function DefrostTable({ events, onChange }: {
+  events: DefrostEvent[];
+  onChange: (e: DefrostEvent[]) => void;
+}) {
+  const patch = (i: number, p: Partial<DefrostEvent>) => {
+    const next = [...events];
+    next[i] = { ...next[i], ...p };
+    onChange(next);
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      {events.length === 0 && (
+        <p className="text-xs text-gray-400">Keine Abtauvorgänge konfiguriert.</p>
+      )}
+      {events.map((e, i) => {
+        const total = Math.max(0, e.pauseBefore) + Math.max(0, e.extractDuration) + Math.max(0, e.pauseAfter);
+        return (
+          <div key={e.id ?? i} className="border border-gray-200 rounded p-2 flex flex-col gap-1">
+            <div className="flex items-center gap-1">
+              <span className="text-xs font-semibold text-gray-600">Abtauvorgang {i + 1}</span>
+              <span className="text-[10px] text-gray-400 ml-auto">{total.toFixed(0)} s gesamt</span>
+              <button onClick={() => onChange(events.filter((_, j) => j !== i))}
+                className="nodrag text-xs text-red-400 hover:text-red-600 px-1">✕</button>
+            </div>
+            <Field label="Startzeitpunkt">
+              <input type="time" value={secToHHMM(e.startTime)}
+                className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm"
+                onChange={ev => patch(i, { startTime: hhmmToSec(ev.target.value) })} />
+            </Field>
+            <Field label="Pause vorher (Pumpe an)">
+              <NumInput value={e.pauseBefore} onChange={v => patch(i, { pauseBefore: v })} min={0} max={7200} step={10} unit="s" />
+            </Field>
+            <Field label="Entzugsleistung">
+              <NumInput value={e.extractPowerW} onChange={v => patch(i, { extractPowerW: v })} min={0} max={50000} step={100} unit="W" />
+            </Field>
+            <Field label="Entzugsdauer">
+              <NumInput value={e.extractDuration} onChange={v => patch(i, { extractDuration: v })} min={0} max={7200} step={10} unit="s" />
+            </Field>
+            <Field label="Pause nachher (Pumpe an)">
+              <NumInput value={e.pauseAfter} onChange={v => patch(i, { pauseAfter: v })} min={0} max={7200} step={10} unit="s" />
+            </Field>
+            <Field label="Pumpen-Boost während Entzug">
+              <NumInput value={e.pumpBoostPercent} onChange={v => patch(i, { pumpBoostPercent: v })} min={0} max={200} step={5} unit="%" />
+            </Field>
+          </div>
+        );
+      })}
+      <button onClick={() => onChange([...events, createDefrostEvent(0)])}
+        className="nodrag text-xs text-blue-600 hover:underline text-left">+ Abtauvorgang hinzufügen</button>
+      <p className="text-[10px] text-gray-400">
+        Boost erhöht den Sollwert der Erzeugerpumpe (Druck bzw. Volumenstrom); eine
+        aktive Pumpenkurve (Envelope) begrenzt ihn physikalisch.
+      </p>
+    </div>
+  );
+}
+
 function HeatGeneratorPanel({
   data, onUpdate, allNodes,
 }: { data: HeatGeneratorData; onUpdate: (p: Record<string, unknown>) => void; allNodes: HydraNode[] }) {
@@ -734,8 +812,27 @@ function HeatGeneratorPanel({
         )}
       </Section>
 
+      <Section title="Betriebsgrenzen">
+        <Field label="Mindestvolumenstrom">
+          <NumInput value={(data.minFlowM3h as number) ?? 0} onChange={v => onUpdate({ minFlowM3h: v })}
+            min={0} max={5} step={0.01} unit="m³/h" />
+        </Field>
+        <p className="text-xs text-gray-400">
+          Unterschreitet der tatsächliche Durchfluss diesen Wert, geht die Leistung auf 0
+          (Brenner-/Verdichterschutz). 0 = Grenze aus.
+        </p>
+      </Section>
+
       <Section title="Sperrzeiten">
         <LockoutTable periods={data.lockoutPeriods ?? []} onChange={p => onUpdate({ lockoutPeriods: p })} />
+      </Section>
+
+      <Section title="Abtauung">
+        <p className="text-xs text-gray-400 -mt-1">
+          Ablauf je Vorgang: Pause (Pumpe an, Leistung 0) → Wärmeentzug aus dem
+          Umlaufwasser (VL wird kälter als RL, Pumpe mit Boost) → Pause.
+        </p>
+        <DefrostTable events={data.defrostEvents ?? []} onChange={e => onUpdate({ defrostEvents: e })} />
       </Section>
     </>
   );

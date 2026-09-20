@@ -94,6 +94,27 @@ export type LockoutPeriod = {
   endTime: number;   // seconds
 };
 
+/**
+ * Abtauvorgang des Wärmeerzeugers (z. B. Luft-Wasser-Wärmepumpe).
+ *
+ * Ablauf ab `startTime`:
+ *  1. `pauseBefore` Sekunden Pause – Umwälzpumpe läuft weiter, Leistung = 0
+ *  2. `extractDuration` Sekunden Wärme**entzug** aus dem Umlaufwasser
+ *     (`extractPowerW` wird als negative Erzeugerleistung eingesetzt, dadurch
+ *     wird der Erzeuger-Vorlauf kälter als der Rücklauf); während dieser Phase
+ *     wird der Sollwert der Erzeugerpumpe um `pumpBoostPercent` % angehoben
+ *  3. `pauseAfter` Sekunden Pause – Umwälzpumpe läuft weiter, Leistung = 0
+ */
+export type DefrostEvent = {
+  id: string;
+  startTime: number;        // s – Beginn des Abtauvorgangs
+  pauseBefore: number;      // s – Pumpe an, Leistung 0
+  extractPowerW: number;    // W – Entzug aus dem Umlaufwasser (positiv angegeben)
+  extractDuration: number;  // s – Dauer des Entzugs
+  pauseAfter: number;       // s – Pumpe an, Leistung 0
+  pumpBoostPercent: number; // % – Anhebung des Pumpen-Sollwerts während des Entzugs
+};
+
 /** Temperature sensor reference for generator control */
 export type GeneratorSensor =
   | { type: 'buffer-layer'; layerIndex: number }   // 0 = bottom, N-1 = top
@@ -125,6 +146,15 @@ export type HeatGeneratorData = Record<string, unknown> & {
   pumpMaxPower?: number;       // W (max power for envelope)
   pumpApplyCurveLimit?: boolean; // envelope on/off
   lockoutPeriods: LockoutPeriod[];
+  /**
+   * Mindestvolumenstrom der Erzeugerpumpe in m³/h (0 = aus).
+   * Unterschreitet der tatsächliche Durchfluss diesen Wert, geht die Leistung
+   * des Erzeugers auf 0 – sonst liefe der Temperaturhub ΔT = P/(ṁ·cp) bei
+   * ṁ→0 gegen unendlich (z. B. wenn alle Thermostate geschlossen sind).
+   */
+  minFlowM3h?: number;
+  /** Abtauvorgänge (optional, z. B. für Luft-Wasser-Wärmepumpen). */
+  defrostEvents?: DefrostEvent[];
 };
 
 /** Buffer storage node (topology: 4-port parallel or 2-port series-return) */
@@ -180,6 +210,19 @@ export interface GlobalParams {
 }
 
 let _idCounter = Date.now();
+
+/** Neuer Abtauvorgang mit praxistauglichen Voreinstellungen. */
+export function createDefrostEvent(startTime = 0): DefrostEvent {
+  return {
+    id: `defrost-${++_idCounter}`,
+    startTime,
+    pauseBefore: 60,
+    extractPowerW: 3000,
+    extractDuration: 300,
+    pauseAfter: 60,
+    pumpBoostPercent: 20,
+  };
+}
 
 export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): HydraNode {
   const id = `${kind}-${++_idCounter}`;
@@ -251,7 +294,9 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           pumpMinFlow: 0.3,
           pumpMaxFlow: 1.0,
           pumpConstantFlow: 0.6,
+          minFlowM3h: 0.05,
           lockoutPeriods: [],
+          defrostEvents: [],
         } as HeatGeneratorData,
       };
     case 'buffer':

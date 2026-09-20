@@ -146,6 +146,7 @@ function ChartsView({
         rl: b.generatorReturnTemp != null ? +b.generatorReturnTemp.toFixed(1) : undefined,
         circuitRl: +circuitReturn.toFixed(1),
         locked: b.lockoutActive ? 1 : 0,
+        defrostPhase: b.defrostPhase,
       };
     }) : [];
 
@@ -158,26 +159,35 @@ function ChartsView({
           .map(d => ({ t: d.time / 60, temps: d.buffer?.layerTemps ?? [] }))
       : [];
 
-    // Sperrzeiten als zusammenhängende Bereiche
-    const lockoutAreas: { t1: number; t2: number }[] = [];
-    let start: number | null = null;
-    for (const pt of bufData) {
-      if (pt.locked && start === null) start = pt.t;
-      if (!pt.locked && start !== null) { lockoutAreas.push({ t1: start, t2: pt.t }); start = null; }
-    }
-    if (start !== null && bufData.length > 0) {
-      lockoutAreas.push({ t1: start, t2: bufData[bufData.length - 1].t });
-    }
+    // Sperrzeiten und Abtauphasen als zusammenhängende Bereiche
+    const buildAreas = (pred: (pt: typeof bufData[number]) => boolean) => {
+      const out: { t1: number; t2: number }[] = [];
+      let start: number | null = null;
+      for (const pt of bufData) {
+        if (pred(pt) && start === null) start = pt.t;
+        if (!pred(pt) && start !== null) { out.push({ t1: start, t2: pt.t }); start = null; }
+      }
+      if (start !== null && bufData.length > 0) {
+        out.push({ t1: start, t2: bufData[bufData.length - 1].t });
+      }
+      return out;
+    };
+    const lockoutAreas = buildAreas(pt => !!pt.locked);
+    const defrostPauseAreas = buildAreas(
+      pt => pt.defrostPhase === 'pause-before' || pt.defrostPhase === 'pause-after');
+    const defrostExtractAreas = buildAreas(pt => pt.defrostPhase === 'extract');
 
     return {
       radiators, bypasses, hasBuffer, hasGenerator, nBufferLayers, visible,
-      roomData, rlData, flowData, heatData, bufData, layerGrid, lockoutAreas,
+      roomData, rlData, flowData, heatData, bufData, layerGrid,
+      lockoutAreas, defrostPauseAreas, defrostExtractAreas,
     };
   }, [result]);
 
   const {
     radiators, bypasses, hasBuffer, hasGenerator, nBufferLayers,
-    roomData, rlData, flowData, heatData, bufData, layerGrid, lockoutAreas,
+    roomData, rlData, flowData, heatData, bufData, layerGrid,
+    lockoutAreas, defrostPauseAreas, defrostExtractAreas,
   } = ds;
 
   const selectedT = selectedTimeIdx !== null ? result[selectedTimeIdx].time / 60 : null;
@@ -315,7 +325,9 @@ function ChartsView({
             <ChartPanel title="Volumenstrom (m³/h)" unit="m³/h" data={flowData} lines={flowLines}
               refFrac={refFrac} onClick={handleClick} borderLeft xLabel="min" />
             {hasGenerator ? (
-              <GeneratorChartPanel data={bufData} lockoutAreas={lockoutAreas} refFrac={refFrac} onClick={handleClick} borderLeft />
+              <GeneratorChartPanel data={bufData} lockoutAreas={lockoutAreas}
+                defrostPauseAreas={defrostPauseAreas} defrostExtractAreas={defrostExtractAreas}
+                refFrac={refFrac} onClick={handleClick} borderLeft />
             ) : hasBuffer ? (
               <BufferChartPanel data={bufData} refFrac={refFrac} onClick={handleClick} borderLeft />
             ) : (
@@ -609,9 +621,11 @@ const GEN_PLOT_LEFT = 36;
 const GEN_PLOT_RIGHT = 32;
 
 /** Erzeuger-Chart als statischer, memoisierter Körper (Zeit-Cursor liegt darüber). */
-const StaticGeneratorChart = memo(function StaticGeneratorChart({ data, lockoutAreas, onClick }: {
+const StaticGeneratorChart = memo(function StaticGeneratorChart({ data, lockoutAreas, defrostPauseAreas, defrostExtractAreas, onClick }: {
   data: { t: number; top: number; bot: number; pct: number; sensor?: number; vl?: number; rl?: number; circuitRl?: number }[];
   lockoutAreas: { t1: number; t2: number }[];
+  defrostPauseAreas: { t1: number; t2: number }[];
+  defrostExtractAreas: { t1: number; t2: number }[];
   onClick: (data: unknown) => void;
 }) {
   return (
@@ -625,8 +639,17 @@ const StaticGeneratorChart = memo(function StaticGeneratorChart({ data, lockoutA
         <Tooltip />
         <Legend iconSize={8} wrapperStyle={{ fontSize: 10, paddingTop: 2 }} />
           {lockoutAreas.map((a, i) => (
-            <ReferenceArea key={i} yAxisId="left" x1={a.t1} x2={a.t2}
+            <ReferenceArea key={`lo${i}`} yAxisId="left" x1={a.t1} x2={a.t2}
               fill="#d1d5db" fillOpacity={0.5} label={{ value: '🔒', fontSize: 8 }} />
+          ))}
+          {/* Abtauung: hellblau = Pausen (Pumpe an, Leistung 0), kräftig = Wärmeentzug */}
+          {defrostPauseAreas.map((a, i) => (
+            <ReferenceArea key={`dp${i}`} yAxisId="left" x1={a.t1} x2={a.t2}
+              fill="#bae6fd" fillOpacity={0.7} label={{ value: '❄', fontSize: 8 }} />
+          ))}
+          {defrostExtractAreas.map((a, i) => (
+            <ReferenceArea key={`da${i}`} yAxisId="left" x1={a.t1} x2={a.t2}
+              fill="#38bdf8" fillOpacity={0.6} label={{ value: '❄', fontSize: 8 }} />
           ))}
           <Line yAxisId="left" type="monotone" dataKey="pct" name="Leistung %" stroke="#f97316"
             dot={false} strokeWidth={1.5} isAnimationActive={false} />
@@ -645,19 +668,26 @@ const StaticGeneratorChart = memo(function StaticGeneratorChart({ data, lockoutA
   );
 });
 
-function GeneratorChartPanel({ data, lockoutAreas, refFrac, onClick, borderLeft }: {
+function GeneratorChartPanel({ data, lockoutAreas, defrostPauseAreas, defrostExtractAreas, refFrac, onClick, borderLeft }: {
   data: { t: number; top: number; bot: number; pct: number; sensor?: number; vl?: number; rl?: number; circuitRl?: number }[];
   lockoutAreas: { t1: number; t2: number }[];
+  defrostPauseAreas: { t1: number; t2: number }[];
+  defrostExtractAreas: { t1: number; t2: number }[];
   refFrac: number | null;
   onClick: (data: unknown) => void;
   borderLeft?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const legendH = useLegendHeight(ref);
+  const hasDefrost = defrostPauseAreas.length > 0 || defrostExtractAreas.length > 0;
   return (
     <div ref={ref} className={`relative flex-1 flex flex-col px-1 pt-1 pb-5 overflow-hidden ${borderLeft ? 'border-l border-gray-100' : ''}`}>
-      <div className="text-xs text-gray-500 text-center mb-0.5 shrink-0">Wärmeerzeuger (% / °C)</div>
-      <StaticGeneratorChart data={data} lockoutAreas={lockoutAreas} onClick={onClick} />
+      <div className="text-xs text-gray-500 text-center mb-0.5 shrink-0">
+        Wärmeerzeuger (% / °C)
+        {hasDefrost && <span className="text-sky-500"> · ❄ Abtauung</span>}
+      </div>
+      <StaticGeneratorChart data={data} lockoutAreas={lockoutAreas}
+        defrostPauseAreas={defrostPauseAreas} defrostExtractAreas={defrostExtractAreas} onClick={onClick} />
       <TimeCursor frac={refFrac} bottom={CURSOR_BOTTOM_BASE + legendH}
         left={GEN_PLOT_LEFT + PANEL_PAD} right={GEN_PLOT_RIGHT + PANEL_PAD} />
     </div>

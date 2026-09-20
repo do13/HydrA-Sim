@@ -295,6 +295,17 @@ export function EnergyReport({ result, nodes, globalParams, balance }: Props) {
                   </td>
                 </tr>
               )}
+              {Math.abs(balance.defrostExtractWh ?? 0) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5">→ Abtau-Entzug (aus dem Umlaufwasser)</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-sky-600">
+                    −{kWh(balance.defrostExtractWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                    {balance.generatorHeatWh > 0.1 ? ((balance.defrostExtractWh / balance.generatorHeatWh) * 100).toFixed(1) : '0.0'} %
+                  </td>
+                </tr>
+              )}
               <tr className="text-gray-400">
                 <td className="border border-gray-200 px-2 py-1 pl-5 italic">Rest (numerische Abweichung)</td>
                 <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">

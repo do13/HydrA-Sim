@@ -5,12 +5,14 @@ import { discoverTopology } from '../engine/topology';
 import type { HydraNode, PipeEdgeData, GlobalParams } from '../types';
 import parallelBuffer from '../../examples/parallel_buffer.json';
 import seriesBuffer from '../../examples/series_buffer.json';
+import defrostCycle from '../../examples/defrost_cycle.json';
 
 type Net = { nodes: HydraNode[]; edges: PipeEdgeData[]; globalParams: GlobalParams };
 
 const nets: Record<string, Net> = {
   parallel_buffer: parallelBuffer as unknown as Net,
   series_buffer: seriesBuffer as unknown as Net,
+  defrost_cycle: defrostCycle as unknown as Net,
 };
 
 /**
@@ -112,5 +114,28 @@ describe('Beispielnetze für Puffer-Hydrauliken', () => {
     const last = result[result.length - 1];
     expect(last.buffer!.generatorReturnTemp!).toBeGreaterThan(last.returnTemp + 0.5);
     expect(last.buffer!.generatorReturnTemp!).toBeGreaterThan(last.returnTemp);
+  });
+
+  it('defrost_cycle: beide Abtauvorgänge laufen ab und stehen in der Bilanz', () => {
+    const net = nets.defrost_cycle;
+    const { result, balance, error } = runSimulation(net.nodes, net.edges, net.globalParams);
+    expect(error).toBeUndefined();
+
+    const phases = new Set(result.map(p => p.buffer?.defrostPhase).filter(Boolean));
+    expect(phases).toContain('pause-before');
+    expect(phases).toContain('extract');
+    expect(phases).toContain('pause-after');
+
+    // Während des Entzugs ist die Leistung negativ und der Vorlauf kälter als der Rücklauf
+    const extract = result.filter(p => p.buffer?.defrostPhase === 'extract');
+    expect(extract.length).toBeGreaterThan(10);
+    for (const p of extract) {
+      expect(p.buffer!.generatorPowerW).toBe(-3000);
+      expect(p.buffer!.generatorSupplyTemp!).toBeLessThan(p.buffer!.generatorReturnTemp!);
+    }
+
+    // 2 Vorgänge × 600 s × 3000 W = 1000 Wh
+    expect(balance!.defrostExtractWh).toBeCloseTo(1000, 6);
+    expect(balance!.generatorHeatWh).toBeGreaterThan(0);
   });
 });

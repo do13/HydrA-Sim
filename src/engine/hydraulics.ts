@@ -219,18 +219,23 @@ function buildSubtree(
  *
  * @param overrideFlowM3h von außen vorgegebener Volumenstrom (z. B. leistungs-
  *   proportional aus dem Simulationsschritt); hat Vorrang vor der Auslegung.
+ * @param pumpBoostPercent prozentuale Anhebung des Pumpen-Sollwerts (z. B. während
+ *   eines Abtauvorgangs); begrenzt durch die Pumpenkurve, falls diese als Envelope
+ *   aktiv ist.
  */
 export function solvePrimaryCircuit(
   gd: HeatGeneratorData,
   R_prim: number,
   secondaryFlowM3h: number,
-  overrideFlowM3h?: number
+  overrideFlowM3h?: number,
+  pumpBoostPercent = 0
 ): { flowM3h: number; pumpPressurePa: number } {
   const R = Math.max(1, R_prim);
   const mode = gd.pumpMode;
+  const boost = 1 + Math.max(0, pumpBoostPercent) / 100;
 
   if (mode === 'constant-pressure') {
-    const target = gd.pumpConstantPressure ?? (gd.pumpMaxHead ?? 3) * 10000;
+    const target = (gd.pumpConstantPressure ?? (gd.pumpMaxHead ?? 3) * 10000) * boost;
     let dp = target;
     let Q_m3s = Math.sqrt(Math.max(0, target / R));
     if (gd.pumpApplyCurveLimit && gd.pumpMaxHead && gd.pumpMaxPower) {
@@ -242,8 +247,8 @@ export function solvePrimaryCircuit(
 
   if (mode === 'proportional-pressure') {
     const op = solvePropPressureOperatingPoint(
-      (gd.pumpMaxHead ?? 3) * 10000,
-      (gd.pumpMaxFlow ?? 1) / 3600,
+      (gd.pumpMaxHead ?? 3) * 10000 * boost,
+      ((gd.pumpMaxFlow ?? 1) / 3600) * boost,
       R,
       gd.pumpApplyCurveLimit ? (gd.pumpMaxHead ?? 0) : 0,
       gd.pumpApplyCurveLimit ? (gd.pumpMaxPower ?? 0) : 0
@@ -252,10 +257,10 @@ export function solvePrimaryCircuit(
   }
 
   // Volumenstrom-Vorgabe: konstant, proportional (Auslegung = Volllast) oder Sekundärkreis
-  const flowM3h = overrideFlowM3h ?? computePrimaryFlow(
+  const flowM3h = (overrideFlowM3h ?? computePrimaryFlow(
     mode, gd.maxPower, gd.maxPower, gd.minPower,
     gd.pumpMinFlow, gd.pumpMaxFlow, gd.pumpConstantFlow, secondaryFlowM3h
-  );
+  )) * boost;
   const Q_m3s = Math.max(0, flowM3h) / 3600;
   return { flowM3h, pumpPressurePa: R * Q_m3s * Q_m3s };
 }
@@ -361,6 +366,8 @@ export function solveHydraulics(
     supplyTemp?: number;
     valvePositions?: Map<string, number>;
     generatorFlow?: number; // m³/h – used when heat-generator acts as circuit pump
+    /** Anhebung des Erzeugerpumpen-Sollwerts in % (z. B. Abtauvorgang). */
+    generatorPumpBoostPercent?: number;
   }
 ): HydraulicResult {
   const supplyTemp = options?.supplyTemp ?? 70;
@@ -449,8 +456,9 @@ export function solveHydraulics(
     // heat-generator as pump
     const gd = generatorNode?.data as any;
     const pumpMode = gd?.pumpMode as string | undefined;
+    const boost = 1 + Math.max(0, options?.generatorPumpBoostPercent ?? 0) / 100;
     if (pumpMode === 'constant-pressure') {
-      const pressurePa = (gd?.pumpConstantPressure as number) ?? (gd?.pumpMaxHead as number ?? 3) * 10000;
+      const pressurePa = ((gd?.pumpConstantPressure as number) ?? (gd?.pumpMaxHead as number ?? 3) * 10000) * boost;
       pumpPressure = pressurePa;
       Q_total = Math.sqrt(Math.max(0, pumpPressure / R_system));
       if (gd?.pumpApplyCurveLimit && gd?.pumpMaxHead && gd?.pumpMaxPower) {
@@ -461,8 +469,8 @@ export function solveHydraulics(
         }
       }
     } else if (pumpMode === 'proportional-pressure') {
-      const maxP = ((gd?.pumpMaxHead as number) ?? 3) * 10000;
-      const Q_design = ((gd?.pumpMaxFlow as number) ?? 1) / 3600;
+      const maxP = ((gd?.pumpMaxHead as number) ?? 3) * 10000 * boost;
+      const Q_design = (((gd?.pumpMaxFlow as number) ?? 1) / 3600) * boost;
       const op = solvePropPressureOperatingPoint(
         maxP, Q_design, R_system,
         gd?.pumpApplyCurveLimit ? (gd.pumpMaxHead as number) : 0,
@@ -471,7 +479,7 @@ export function solveHydraulics(
       Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
     } else {
       const genDefaultFlow = (gd?.pumpConstantFlow as number) ?? 0.5;
-      Q_total = (options?.generatorFlow ?? genDefaultFlow) / 3600;
+      Q_total = ((options?.generatorFlow ?? genDefaultFlow) * boost) / 3600;
       pumpPressure = R_system * Q_total * Q_total;
     }
   }
@@ -518,8 +526,8 @@ export function solveHydraulics(
   if (topology.primaryEdgeIds.length > 0 && generatorNode) {
     const gd = generatorNode.data as HeatGeneratorData;
     const solved = solvePrimaryCircuit(
-      gd, chainR(topology.primaryEdgeIds), Q_total * 3600, options?.generatorFlow
-    );
+      gd, chainR(topology.primaryEdgeIds), Q_total * 3600, options?.generatorFlow,
+      options?.generatorPumpBoostPercent ?? 0);
     primaryFlowM3h = solved.flowM3h;
     primaryPumpPressurePa = solved.pumpPressurePa;
     const Q_prim = Math.max(0, solved.flowM3h) / 3600;

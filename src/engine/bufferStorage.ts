@@ -8,7 +8,7 @@
  * Advection uses first-order upwind differencing; turbulent mixing is modelled as
  * effective diffusivity scaled by the total volumetric flow rate.
  */
-import type { GeneratorSensor, LockoutPeriod, HeatGeneratorData } from '../types';
+import type { GeneratorSensor, LockoutPeriod, HeatGeneratorData, DefrostEvent } from '../types';
 
 const RHO = 975;   // kg/m³
 const CP = 4180;   // J/(kg·K)
@@ -180,6 +180,57 @@ export function computeVariablePower(
 /** Returns true if any lockout period is active at the given simulation time. */
 export function isLockoutActive(lockoutPeriods: LockoutPeriod[], timeSec: number): boolean {
   return lockoutPeriods.some(p => timeSec >= p.startTime && timeSec < p.endTime);
+}
+
+/** Phase innerhalb eines Abtauvorgangs. */
+export type DefrostPhase = 'pause-before' | 'extract' | 'pause-after';
+
+/** Leistungs- und Pumpenvorgabe des Erzeugers während eines Abtauvorgangs. */
+export type DefrostState = {
+  active: boolean;
+  phase: DefrostPhase | null;
+  /** Erzeugerleistung: 0 in den Pausen, negativ beim Entzug [W]. */
+  powerW: number;
+  /** Anhebung des Pumpen-Sollwerts in % (nur während des Entzugs). */
+  pumpBoostPercent: number;
+  eventId: string | null;
+};
+
+/** Vorgabe außerhalb eines Abtauvorgangs. */
+export const NO_DEFROST: DefrostState = {
+  active: false, phase: null, powerW: 0, pumpBoostPercent: 0, eventId: null,
+};
+
+/**
+ * Abtauzustand zum Zeitpunkt `timeSec` bestimmen.
+ *
+ * Ablauf je Vorgang: Pause → Entzug (negative Leistung) → Pause; die Pausen
+ * bedeuten „Pumpe läuft, Leistung = 0“. Der Pumpen-Boost gilt nur während des
+ * Entzugs. Bei überlappenden Vorgängen gewinnt der erste passende.
+ */
+export function getDefrostState(events: DefrostEvent[] | undefined, timeSec: number): DefrostState {
+  if (!events || events.length === 0) return NO_DEFROST;
+  for (const e of events) {
+    const t0 = e.startTime;
+    const t1 = t0 + Math.max(0, e.pauseBefore ?? 0);
+    const t2 = t1 + Math.max(0, e.extractDuration ?? 0);
+    const t3 = t2 + Math.max(0, e.pauseAfter ?? 0);
+    if (timeSec < t0 || timeSec >= t3) continue;
+    const boost = Math.max(0, e.pumpBoostPercent ?? 0);
+    if (timeSec < t1) {
+      return { active: true, phase: 'pause-before', powerW: 0, pumpBoostPercent: 0, eventId: e.id };
+    }
+    if (timeSec < t2) {
+      return {
+        active: true, phase: 'extract',
+        powerW: -Math.abs(e.extractPowerW ?? 0),
+        pumpBoostPercent: boost,
+        eventId: e.id,
+      };
+    }
+    return { active: true, phase: 'pause-after', powerW: 0, pumpBoostPercent: 0, eventId: e.id };
+  }
+  return NO_DEFROST;
 }
 
 /** Calculate primary pump volume flow based on pump mode. */

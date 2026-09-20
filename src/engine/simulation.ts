@@ -4,7 +4,7 @@ import { discoverTopology } from './topology';
 import {
   stepBuffer, generatorOutletTemp, generatorOnOffPower,
   getGeneratorSensorTemp, computeVariablePower, isLockoutActive,
-  computePrimaryFlow, stepBufferSeries,
+  computePrimaryFlow, stepBufferSeries, getDefrostState, type DefrostPhase,
 } from './bufferStorage';
 import type {
   HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData,
@@ -63,6 +63,10 @@ export interface SimDataPoint {
     generatorOn: boolean;
     sensorTemp: number;
     lockoutActive: boolean;
+    /** Läuft gerade ein Abtauvorgang (Pause oder Entzug)? */
+    defrostActive?: boolean;
+    /** Phase des Abtauvorgangs, falls aktiv. */
+    defrostPhase?: DefrostPhase;
   };
   vlrlTemps: {
     vlTemp: number;
@@ -83,6 +87,8 @@ export interface EnergyBalance {
   bufferStorageWh: number;   // ΔE of buffer water (positive = charged)
   pipeStorageWh: number;     // ΔE of water in pipes (positive = heated up)
   waterSideResidualWh: number; // should be ≈ 0; nonzero indicates numerical drift
+  /** ∫ Wärmeentzug durch Abtauvorgänge dt (positiv = dem Wasser entzogen). */
+  defrostExtractWh: number;
   // Room side: radiatorHeat + externalHeat = envelopeLoss + roomStorage
   externalHeatWh: number;    // ∫ external heat sources dt (Fremdwärme)
   envelopeLossWh: number;    // ∫ Σ roomHeatLoss × (T_room − T_out) dt (actual demand)
@@ -247,10 +253,19 @@ export function runSimulation(
     radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
   );
   let accGeneratorWh = 0, accRadiatorWh = 0, accExternalWh = 0, accEnvelopeWh = 0;
-  let accBufferLossWh = 0;
+  let accBufferLossWh = 0, accDefrostWh = 0;
 
   for (let step = 0; step <= stepsToRun; step++) {
     const timeSec  = step * dt;
+
+    // Abtauvorgang (Pause → Entzug → Pause): zeitgesteuerte Vorgabe, gilt daher
+    // sofort in diesem Schritt – Vorlauf, Snapshot und Bilanz passen zusammen.
+    const defrost = getDefrostState(genData?.defrostEvents, timeSec);
+    if (genData && defrost.active) {
+      generatorPowerW = defrost.powerW;
+      generatorOn = false;
+    }
+
     const supplyTemp = getSupplyTemp();
 
     // 1. Sensor low-pass filter (TRV wax element thermal lag)
@@ -279,11 +294,30 @@ export function runSimulation(
     // 3. Hydraulic solve
     const hydraulics = solveHydraulics(nodes, edges, roomTemps, {
       supplyTemp, valvePositions, generatorFlow: primaryFlowM3h,
+      generatorPumpBoostPercent: defrost.pumpBoostPercent,
     });
     if (hydraulics.error && step === 0) return { result: [], truncated: false, error: hydraulics.error };
 
     // Tatsächlicher Kreislaufvolumenstrom (Basis für den Temperaturhub des Erzeugers)
     if (hydraulics.totalFlowM3h > 0) loopFlowM3h = hydraulics.totalFlowM3h;
+
+    // 3b. Mindestvolumenstrom (Brenner-/Verdichterschutz): unterhalb der Schwelle
+    // kann der Erzeuger keine Leistung abgeben. Sonst liefe der Temperaturhub
+    // ΔT = P/(ṁ·cp) bei ṁ→0 gegen unendlich (z. B. wenn alle Thermostate zu sind).
+    // Die Prüfung sitzt direkt hinter der Hydraulik, damit Snapshot, Puffer und
+    // Energiebilanz denselben Zustand sehen.
+    if (genData) {
+      const minFlowM3h = typeof genData.minFlowM3h === 'number' ? genData.minFlowM3h : 0;
+      if (minFlowM3h > 0) {
+        const genFlowNow = (decoupledPrimary || !!legacyBufData)
+          ? (hydraulics.primaryFlowM3h ?? primaryFlowM3h)
+          : hydraulics.totalFlowM3h;
+        if (genFlowNow < minFlowM3h) {
+          generatorPowerW = 0;
+          generatorOn = false;
+        }
+      }
+    }
 
     // 4. Thermal state for each radiator
     const radData = radiatorNodes.map(n => {
@@ -335,6 +369,8 @@ export function runSimulation(
         generatorOn,
         sensorTemp,
         lockoutActive: lockoutNow,
+        defrostActive: defrost.active,
+        defrostPhase: defrost.phase ?? undefined,
       };
     }
 
@@ -395,7 +431,13 @@ export function runSimulation(
       const sensorTemp = getGeneratorSensorTemp(bufferTemps, genData.sensor, hydraulics.nodeReturnTemps, supplyTemp);
       const lockoutNow = isLockoutActive(genData.lockoutPeriods, timeSec);
 
-      if (lockoutNow) {
+      // Abtauvorgang hat Vorrang vor Sperrzeiten und Regelung: in den Pausen ist
+      // die Leistung 0 (Pumpe läuft weiter), beim Entzug ist sie negativ – das
+      // Umlaufwasser wird gekühlt, der Vorlauf ist kälter als der Rücklauf.
+      if (defrost.active) {
+        generatorPowerW = defrost.powerW;
+        generatorOn = false;
+      } else if (lockoutNow) {
         generatorPowerW = 0;
         generatorOn = false;
       } else if (genData.mode === 'constant') {
@@ -420,7 +462,9 @@ export function runSimulation(
         generatorOn = generatorPowerW > 0;
       }
 
-      // Primär-/Erzeugervolumenstrom für den nächsten Schritt.
+      // Mindestvolumenstrom-Grenze wird in Schritt 3b geprüft (dort liegt der
+      // aktuelle Durchfluss vor) – hier nur der Primär-/Erzeugervolumenstrom für
+      // den nächsten Schritt.
       // Druck-/Kennlinienmodi des entkoppelten Primärkreises löst der Solver
       // (Rohrnetz + Pumpenkennlinie); Volumenstrom-Vorgaben kommen aus den Parametern.
       const pressureMode = genData.pumpMode === 'constant-pressure'
@@ -482,6 +526,8 @@ export function runSimulation(
     {
       const dt_h = dt / 3600;
       accGeneratorWh += generatorPowerW * dt_h;
+      // Wärmeentzug beim Abtauen verlässt das System (z. B. Abtauen des Verdampfers).
+      if (defrost.phase === 'extract') accDefrostWh += Math.max(0, -generatorPowerW) * dt_h;
       if (bufferTemps.length > 0) {
         const T_avg = bufferTemps.reduce((s, T) => s + T, 0) / bufferTemps.length;
         accBufferLossWh += bufHeatLoss * Math.max(0, T_avg - (globalParams.outsideTemp + 20)) * dt_h;
@@ -533,6 +579,7 @@ export function runSimulation(
       bufferStorageWh,
       pipeStorageWh,
       waterSideResidualWh: waterSideResidual,
+      defrostExtractWh: accDefrostWh,
       externalHeatWh: accExternalWh,
       envelopeLossWh: accEnvelopeWh,
       roomStorageWh,
