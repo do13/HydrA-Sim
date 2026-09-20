@@ -13,9 +13,9 @@
 | 1 | `src/engine/topology.ts` – Anschlüsse, Rollen, Ketten, Warnungen | ✅ fertig |
 | 2 | `src/engine/hydraulics.ts` – `pipeR(rail)`, `R_System = VL + Baum + RL` | ✅ fertig |
 | 3 | Thermik: Generatorhub mit Kreislaufvolumenstrom, RL-Kette wirksam machen | ✅ fertig |
-| 4 | Validierungswarnungen im UI | ⬜ offen |
-| 5 | UI: Kantenfarben VL/RL, Label-Temperaturen, Panel-Hinweise | ⬜ offen |
-| 6 | Beispiele + Doku | ⬜ offen |
+| 4 | Validierungswarnungen im UI (Banner) | ⬜ offen |
+| 5 | UI: Kantenfarben VL/RL, Label-Temperaturen, Panel-Hinweise | ✅ fertig (Banner fehlt → Schritt 4) |
+| 6 | Beispiele + Doku | ✅ fertig (`parallel_buffer.json`, `series_buffer.json`) |
 
 **Neu/geändert in Schritt 1+2**
 
@@ -69,6 +69,128 @@ zahlenmäßig **unverändert** – durch das Regressions-Orakel abgesichert.
   Modell hat keinen Wasserspeicher-Zustand der Kette, und da diese Wärme nirgends als
   Senke auftaucht, entsteht daraus auch kein Bilanzresidual. (Abweichung zur ursprünglichen
   Planung in §5; bei Bedarf später über einen Kreiswasser-Zustand nachrüstbar.)
+
+### Schritt 5+6 – Darstellung, Beispiele und Erzeuger-Volumenstrom (2026-09-20)
+
+**Darstellung**
+
+* `PipeEdge.tsx`: Leitungen werden nach Fluid-Rolle eingefärbt (VL rot, RL blau,
+  Einlinien-Kanten indigo) und zeigen bei Geräteleitungen ein `VL`/`RL`-Kürzel im Label.
+* `TopologyContext` (neu, in `App.tsx` gespeist): Topologie steht allen
+  Darstellungskomponenten zur Verfügung, ohne dass eine Hydraulik gerechnet sein muss.
+* `BufferSourceNode.tsx` (`BufferNode`): Anschluss-Etiketten auf Handle-Höhe
+  (`VL ein` / `RL aus` / `VL aus` / `RL ein`) in VL-/RL-Farbe, Kennzeichnung der Topologie
+  auf Deutsch, Live-Anzeige der Volumenströme beider Kreise (primär/sekundär).
+* `RadiatorNode.tsx`: eigener RL-Ausgang (blau, `rl-out`) – der Rücklauf lässt sich nun
+  sichtbar vom Heizkörper z. B. zum Puffer ziehen.
+* `HeatGeneratorNode.tsx`: zeigt den Volumenstrom, den der Erzeuger durchströmt.
+* `Charts.tsx`: Pufferschichten-Diagramm deutlich größer (75 → 148 px, Panel 342 → 424 px),
+  größere Achsenbeschriftungen, Kopf/Boden hervor; Volumenstrom-Panel zusätzlich mit
+  `Σ Heizkreis` und `Erzeugerpumpe` (variabel darstellbar).
+
+**Erzeuger-/Primärkreis sichtbar gemacht**
+
+* `topology.primaryEdgeIds` – Leitungen zwischen Erzeuger und Primärseite eines
+  4-Anschluss-Puffers.
+* `solvePrimaryCircuit()` in `hydraulics.ts`: löst den Primärkreis aus Rohrnetz +
+  Erzeugerpumpen-Parametern (Druck-/Kennlinienmodi physikalisch, Volumenstrom-Vorgaben
+  konfiguriert bzw. leistungsproportional). Ergebnis: `primaryFlowM3h`,
+  `primaryPumpPressurePa` sowie Volumenstrom/Δp auf den Primärleitungen.
+* `Simulation.ts`: Druck-/Kennlinienmodi des Primärkreises nutzen das Solver-Ergebnis;
+  `SimDataPoint.buffer.generatorFlowM3h` = Volumenstrom, der den Erzeuger durchströmt.
+* Rücklaufleitungen des Kundenkreises (Heizkörper → Sammler → Puffer) zeigen jetzt
+  ebenfalls Volumenstrom und Δp (rückwärts von den Blättern aufsummiert).
+
+**Beispiele & Tests**
+
+* `examples/parallel_buffer.json` (4-Anschluss, leistungsproportionale Erzeugerpumpe,
+  eigener Rücklauf-Sammler) und `examples/series_buffer.json` (2-Anschluss im Rücklauf,
+  Erzeugerpumpe treibt den einzigen Kreis).
+* `src/__tests__/examplesTopology.test.ts` (5 Tests): beide Netze ohne Warnung, alle
+  Leitungen mit Volumenstrom, Wasserbilanz < 10 %, VL > RL; Primärvolumenstrom variabel
+  und ≠ Heizkreisvolumenstrom; RL-Kette des Reihenpuffers korrekt; **Erzeuger-Rücklauf =
+  Pufferboden** (Hochmischung) statt Heizkreisrücklauf.
+* Primärkreis-Tests in `hydraulics.test.ts` (konstant / proportional / Druckmodus).
+
+### Korrektur: Erzeuger-Rücklauftemperatur (2026-09-20)
+
+Gemeldetes Fehlerbild: Im Erzeuger-Panel war „RL °C“ identisch mit dem Heizkreisrücklauf,
+obwohl der Erzeuger bei Pufferbetrieb den **Pufferboden** ansaugt (Hochmischung des
+Heizkreisrücklaufs im Puffer). Ursache war allein die **Anzeige**: `Charts.tsx` berechnete
+für „RL“ den volumengewichteten Heizkreisrücklauf. Die Physik war korrekt
+(`generatorOutletTemp(bufferTemps[0], …)`).
+
+* `SimDataPoint.buffer.generatorReturnTemp` = Erzeuger-Eintritt (Pufferbetrieb:
+  Pufferboden; sonst Austritt der RL-Kette bzw. Heizkreisrücklauf).
+* `SimDataPoint.buffer.generatorSupplyTemp` = Austritt der Erzeugerpumpe
+  ($T_\text{RL} + P/(\dot m_\text{prim}\,\rho c_p)$).
+* Chart-Panel „Wärmeerzeuger“ zeigt jetzt `VL Erzeuger`, `RL Erzeuger` und den
+  Regelsensor (gestrichelt); Erzeuger-Knoten zeigt `VL …/ RL … °C`; CSV-Export um
+  `erzeuger_VL_C`, `erzeuger_RL_C`, `erzeuger_m3h` erweitert; der Energiebericht nutzt
+  die echte Erzeuger-Vorlauftemperatur (statt der Sensortemperatur) für die SPF-Schätzung.
+
+Nachweis am Originalnetz des Melders (Parallelpuffer, 10 kPa Erzeugerpumpe, Sensor
+Pufferschicht 9): t = 600 min → Puffer oben/unten 45.0/43.8 °C, **Erzeuger VL/RL =
+45.0/43.8 °C**, Heizkreis VL/RL = 45.0/35.6 °C, Wasserbilanz-Residual 1,3 %.
+
+### Zeichenweise des Rücklaufpuffers (abgestimmt 2026-09-20)
+
+**Entscheidung:** Der Heizkreis bleibt einadrig; der Rücklauf muss **nicht** an den
+Heizkörpern gezeichnet werden. Der `in`-Anschluss des Reihenpuffers bleibt **frei** und
+bedeutet „hier tritt der gemischte Heizkreisrücklauf ein". Gezeichnet wird nur:
+
+```
+Erzeuger —VL→ Pumpe → T-Stück → Heizkörper      (unverändert einadrig)
+Erzeuger.cold-in ←— Puffer.out                  (die einzige neue Leitung)
+```
+
+* `TopologyInfo.implicitReturnPorts` nennt die Anschlüsse, die implizit gespeist werden
+  (Reihenpuffer `in`, 4-Anschluss-Puffer `sec-bot`). Die UI weist dort darauf hin
+  (`RL ein – Heizkreisrücklauf (implizit)` + gestrichelter Stummel am Anschluss).
+* Reihenpuffer-Anschlüsse liegen jetzt bei 25 % (`RL ein`) und 75 % (`RL aus`), damit die
+  Etiketten nicht mit dem Schichtbild kollidieren.
+* Warnung **`series-buffer-not-in-return`**, wenn der Puffer nicht in die Rücklaufkette
+  eingebunden ist (Ausgang offen oder Kette führt nicht zum Erzeuger). Der absichtlich
+  offene Eingang ist **keine** Warnung.
+* Der Heizkörper-Rücklauf-Anschluss (`rl-out`) wurde wieder entfernt: explizite Rückläufe
+  sind nicht mehr nötig. Alternativ bleibt eine explizite Rücklaufzeichnung möglich
+  (z. B. Sammler → Puffer `in`); dann ist der Anker die einspeisende Stelle.
+* Beispiele angepasst: `examples/series_buffer.json` (nur eine neue Leitung, kein
+  Rücklauf-Sammler) und `examples/parallel_buffer.json` (Sekundärrücklauf implizit).
+
+#### Fehlerbehebung: keine Verbindungslinie nach Topologie-Wechsel (2026-09-20)
+
+**Symptom:** An einem **frisch** angelegten Puffer, dessen Topologie auf „2-Anschluss"
+umgestellt wurde, startet kein Zug: Cursor wird zum Fadenkreuz, aber es erscheint **keine
+Verbindungslinie**; ebenso kommt kein Zug am `cold-in` des Erzeugers an.
+
+**Ursache (im Browser reproduziert):** React Flow merkt sich die Anschlüsse eines Knotens
+bei der Messung (`nodeLookup…internals.handleBounds`). Beim Umschalten der Puffer-Topologie
+erscheinen die Anschlüsse `in`/`out`, aber die gemessenen Bounds enthalten weiterhin
+`prim-top/prim-bot/sec-top/sec-bot`. `XYHandle.onPointerDown` bricht dann **still** ab:
+
+```js
+const fromHandleInternal = getHandle(nodeId, handleType, handleId, nodeLookup, connectionMode);
+if (!fromHandleInternal) { return; }   // keine Linie, keine Meldung
+```
+
+Messreihe: Serien-Handle nach Topologie-Wechsel ❌ · ursprüngliche Parallel-Handles ✅ ·
+frischer Erzeuger (`cold-in`) ✅ — d. h. der Erzeuger-Fall war nur die Folge des
+abgebrochenen Puffer-Zugs. Zoom (Neumessung) half nicht; die Bibliothek ruft
+`updateNodeInternals` **nicht** selbst auf (nur dokumentiert).
+
+**Fix:**
+
+* `BufferNode` (`BufferSourceNode.tsx`): `useUpdateNodeInternals()` +
+  `useEffect(() => updateNodeInternals(id), [id, updateNodeInternals, d.topology])`
+  → Neumessung beim Topologie-Wechsel.
+* `App.tsx`: nach Änderungen am Handle-relevanten Aufbau (Knoten hinzugefügt/entfernt,
+  Puffer-Topologie) werden alle Knoten neu vermessen – Signatur aus
+  `id:topology` je Knoten, nicht bei jeder Positionsänderung (Drag).
+
+**Hinweis:** Nach Änderungen *am Code* der Knoten-Komponenten (Handles) hilft nur ein
+Neuladen der Seite, da Hot-Reload die Messung nicht erneut auslöst.
+
 
 ---
 

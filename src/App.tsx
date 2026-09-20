@@ -8,6 +8,7 @@ import {
   useNodesState,
   useEdgesState,
   useReactFlow,
+  useUpdateNodeInternals,
   ConnectionMode,
   type Connection,
 } from '@xyflow/react';
@@ -26,7 +27,8 @@ import { PropertiesPanel } from './components/PropertiesPanel';
 import { Charts } from './components/Charts';
 import { HydraulicsContext } from './context/HydraulicsContext';
 import { SimTimelineContext } from './context/SimTimelineContext';
-import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
+import { TopologyContext } from './context/TopologyContext';import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
+import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
 import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
@@ -135,6 +137,13 @@ function FlowApp() {
   const [simTruncated, setSimTruncated] = useState(false);
   const [simRunning, setSimRunning] = useState(false);
   const [selectedTimeIdx, setSelectedTimeIdx] = useState<number | null>(null);
+  // Panelhöhe der Ergebnisansicht (per Ziehgriff veränderbar, wird gemerkt)
+  const [chartHeight, setChartHeight] = useState<number>(() => {
+    const saved = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('hydra.chartHeight')) : NaN;
+    return Number.isFinite(saved) && saved > 150 ? saved : 424;
+  });
+  const [chartsExpanded, setChartsExpanded] = useState(false);
+  useEffect(() => { localStorage.setItem('hydra.chartHeight', String(chartHeight)); }, [chartHeight]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -389,6 +398,25 @@ function FlowApp() {
     }
   }, [nodes, edges, globalParams]);
 
+  // Topologie (Rollen der Leitungen, Ketten, Warnungen) – Basis für die
+  // Darstellung von Vor-/Rücklauf und für Verdrahtungswarnungen.
+  const topology = useMemo(() => discoverTopology(nodes, edges), [nodes, edges]);
+
+  // React Flow misst die Anschlüsse (Handles) eines Knotens und merkt sich deren
+  // Positionen. Ändert sich der Anschluss-Satz – z. B. beim Umschalten der
+  // Puffer-Topologie oder bei neu hinzugefügten Knoten – muss neu gemessen
+  // werden. Sonst findet der Verbindungsstart die Handle-ID nicht und bricht
+  // still ab (keine Verbindungslinie trotz Fadenkreuz-Cursor).
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handleSignature = useMemo(
+    () => nodes.map(n => `${n.id}:${String((n.data as Record<string, unknown>)?.topology ?? '')}`).join('|'),
+    [nodes]
+  );
+  useEffect(() => {
+    for (const n of nodes) updateNodeInternals(n.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [handleSignature]);
+
   // When a timeline point is selected, override HydraulicsContext so ALL nodes/edges
   // automatically see the hydraulic state at that simulation step.
   const effectiveHydraulics = useMemo((): HydraulicResult | null => {
@@ -415,9 +443,25 @@ function FlowApp() {
     };
   }, [selectedTimeIdx, simResult, hydraulicResult]);
 
+  // Kontextwert nur bei echter Auswahländerung neu erzeugen (sonst rendern alle
+  // Knoten bei jedem Ziehen eines Knotens neu).
+  const timelineValue = useMemo(
+    () => ({ point: selectedTimeIdx !== null && simResult ? simResult[selectedTimeIdx] ?? null : null }),
+    [selectedTimeIdx, simResult]
+  );
+
+  // Stable Identität: verhindert Neu-Rendern von Canvas UND Charts bei jedem Tastendruck
+  const handleTimeSelect = useCallback((idx: number) => {
+    setSelectedTimeIdx(idx < 0 ? null : idx);
+  }, []);
+  const handleCloseCharts = useCallback(() => {
+    setSimResult(null); setSelectedTimeIdx(null); setSimBalance(null);
+  }, []);
+
   return (
+    <TopologyContext.Provider value={topology}>
     <HydraulicsContext.Provider value={effectiveHydraulics}>
-      <SimTimelineContext.Provider value={{ point: selectedTimeIdx !== null && simResult ? simResult[selectedTimeIdx] ?? null : null }}>
+      <SimTimelineContext.Provider value={timelineValue}>
         <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
         {/* Header */}
         <header className="h-12 bg-blue-700 text-white flex items-center px-4 gap-3 shrink-0 shadow-md z-10">
@@ -561,16 +605,21 @@ function FlowApp() {
             result={simResult}
             truncated={simTruncated}
             selectedTimeIdx={selectedTimeIdx}
-            onTimeSelect={idx => setSelectedTimeIdx(idx < 0 ? null : idx)}
-            onClose={() => { setSimResult(null); setSelectedTimeIdx(null); setSimBalance(null); }}
+            onTimeSelect={handleTimeSelect}
+            onClose={handleCloseCharts}
             nodes={nodes}
             globalParams={globalParams}
             balance={simBalance}
+            height={chartHeight}
+            onResize={setChartHeight}
+            expanded={chartsExpanded}
+            onToggleExpanded={() => setChartsExpanded(e => !e)}
           />
         )}
       </div>
     </SimTimelineContext.Provider>
     </HydraulicsContext.Provider>
+    </TopologyContext.Provider>
   );
 }
 

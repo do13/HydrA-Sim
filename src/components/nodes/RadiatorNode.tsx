@@ -83,7 +83,8 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
           </div>
         )}
       </div>
-      <Handle type="target" position={Position.Left} style={{ background: '#10b981', width: 10, height: 10 }} />
+      <Handle type="target" position={Position.Left} style={{ background: '#10b981', width: 10, height: 10 }}
+        title="Vorlauf ein (VL) – der Heizkreisrücklauf ist implizit" />
     </div>
   );
 }

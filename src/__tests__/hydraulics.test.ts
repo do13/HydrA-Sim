@@ -439,4 +439,82 @@ describe('VL/RL-Rollen (Phase 15)', () => {
     expect(rBoth.error).toBeUndefined();
     expect(rOne.totalFlowM3h).toBeGreaterThan(rBoth.totalFlowM3h);
   });
+
+  // ── Primärkreis des 4-Anschluss-Puffers ───────────────────────────────────
+
+  /** Erzeuger → Puffer (Primärseite) und Puffer (Sekundärseite) → Pumpe → Heizkörper. */
+  function makeParallelBufferCircuit(genPump: Record<string, unknown>) {
+    const gen = createDefaultNode('heat-generator', { x: 0, y: 300 });
+    gen.id = 'gen';
+    Object.assign(gen.data, {
+      mode: 'constant', maxPower: 4000, minPower: 0, targetTemp: 65, proportionalBand: 5,
+      sensor: { type: 'buffer-layer', layerIndex: 9 },
+      pumpMode: 'constant', pumpMinFlow: 0.3, pumpMaxFlow: 1, pumpConstantFlow: 0.6,
+      ...genPump,
+    });
+
+    const buf = createDefaultNode('buffer', { x: 300, y: 300 });
+    buf.id = 'buf';
+    Object.assign(buf.data, { topology: 'parallel', bufferVolume: 300, bufferLayers: 10 });
+
+    const pump = createDefaultNode('pump', { x: 500, y: 0 });
+    pump.id = 'pump';
+    Object.assign(pump.data, { mode: 'constant-pressure', constantPressure: 8000 });
+
+    const rad = createDefaultNode('radiator', { x: 700, y: 0 });
+    rad.id = 'rad';
+    Object.assign(rad.data, { kVs: 0.4 });
+
+    const edges: PipeEdgeData[] = [
+      { id: 'p1', source: 'gen', sourceHandle: 'hot-out', target: 'buf', targetHandle: 'prim-top', type: 'pipe', data: { innerDiameter: 22, length: 2 } },
+      { id: 'p2', source: 'buf', sourceHandle: 'prim-bot', target: 'gen', targetHandle: 'cold-in', type: 'pipe', data: { innerDiameter: 22, length: 2 } },
+      { id: 's1', source: 'buf', sourceHandle: 'sec-top', target: 'pump', type: 'pipe', data: { innerDiameter: 20, length: 3 } },
+      { id: 's2', source: 'pump', target: 'rad', type: 'pipe', data: { innerDiameter: 15, length: 5 } },
+    ];
+    return { nodes: [gen, buf, pump, rad] as HydraNode[], edges };
+  }
+
+  it('Primärkreis: Volumenstrom der Erzeugerpumpe wird sichtbar', () => {
+    const { nodes, edges } = makeParallelBufferCircuit({ pumpMode: 'constant', pumpConstantFlow: 0.6 });
+    const result = solveHydraulics(nodes, edges, new Map([['rad', 20]]), { supplyTemp: 60 });
+    expect(result.error).toBeUndefined();
+    expect(result.topology?.primaryEdgeIds.sort()).toEqual(['p1', 'p2']);
+    expect(result.primaryFlowM3h).toBeCloseTo(0.6, 6);
+    // Beide Primärleitungen führen den Erzeugervolumenstrom …
+    expect(result.edgeFlows.get('p1')).toBeCloseTo(0.6, 6);
+    expect(result.edgeFlows.get('p2')).toBeCloseTo(0.6, 6);
+    // … der Sekundärkreis hat einen eigenen, anderen Volumenstrom
+    expect(result.edgeFlows.get('s2')).toBeCloseTo(result.totalFlowM3h, 6);
+    expect(Math.abs(result.totalFlowM3h - 0.6)).toBeGreaterThan(0.01);
+    expect(result.primaryPumpPressurePa).toBeGreaterThan(0);
+  });
+
+  it('Primärkreis: proportionaler Modus ist variabel (Auslegung = Volllast)', () => {
+    const { nodes, edges } = makeParallelBufferCircuit({
+      pumpMode: 'proportional', pumpMinFlow: 0.2, pumpMaxFlow: 0.9,
+    });
+    const design = solveHydraulics(nodes, edges, new Map([['rad', 20]]), { supplyTemp: 60 });
+    expect(design.primaryFlowM3h).toBeCloseTo(0.9, 6); // statisch: Auslegungspunkt
+
+    // Simulationsseitige Vorgabe (z. B. 50 % Leistung) hat Vorrang
+    const half = solveHydraulics(nodes, edges, new Map([['rad', 20]]), {
+      supplyTemp: 60, generatorFlow: 0.55,
+    });
+    expect(half.primaryFlowM3h).toBeCloseTo(0.55, 6);
+  });
+
+  it('Primärkreis: Druckmodus wird aus Rohrnetz und Kennlinie gelöst', () => {
+    const atPressure = (p: number) => {
+      const { nodes, edges } = makeParallelBufferCircuit({ pumpMode: 'constant-pressure', pumpConstantPressure: p });
+      return solveHydraulics(nodes, edges, new Map([['rad', 20]]), { supplyTemp: 60 });
+    };
+    const low = atPressure(3000);
+    const high = atPressure(12000);
+
+    expect(low.primaryPumpPressurePa).toBeCloseTo(3000, 0);
+    expect(high.primaryPumpPressurePa).toBeCloseTo(12000, 0);
+    // Vierfacher Druck → doppelter Volumenstrom (Δp = R · Q²)
+    expect(high.primaryFlowM3h! / low.primaryFlowM3h!).toBeCloseTo(2, 1);
+    expect(low.primaryFlowM3h).toBeGreaterThan(0);
+  });
 });

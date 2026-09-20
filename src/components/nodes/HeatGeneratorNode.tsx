@@ -14,6 +14,9 @@ export function HeatGeneratorNode({ data, selected, id }: NodeProps<HeatGenerato
   const isLocked  = bufSnap?.lockoutActive ?? false;
   const powerPct  = bufSnap?.generatorPowerPercent ?? null;
   const isOn      = bufSnap?.generatorOn ?? null;
+  const genFlowM3h = bufSnap?.generatorFlowM3h ?? bufSnap?.primaryFlowM3h ?? null;
+  const genVL = bufSnap?.generatorSupplyTemp;
+  const genRL = bufSnap?.generatorReturnTemp;
   const supplyPressure = hydraulics?.nodePressures.get(id);
 
   const modeLabel: Record<HeatGeneratorData['mode'], string> = {
@@ -54,6 +57,18 @@ export function HeatGeneratorNode({ data, selected, id }: NodeProps<HeatGenerato
         <div className="text-xs text-gray-500 mt-0.5">
           {(d.maxPower / 1000).toFixed(1)} kW max
         </div>
+        {genVL != null && genRL != null && (
+          <div className="text-xs mt-0.5 tabular-nums">
+            <span className="text-red-500 font-medium">VL {genVL.toFixed(1)}</span>
+            <span className="text-gray-400"> / </span>
+            <span className="text-blue-600 font-medium">RL {genRL.toFixed(1)} °C</span>
+          </div>
+        )}
+        {genFlowM3h != null && (
+          <div className="text-xs text-indigo-600 font-medium mt-0.5">
+            ⚙ {genFlowM3h.toFixed(2)} m³/h
+          </div>
+        )}
         {supplyPressure !== undefined && (
           <div className="text-xs text-gray-400 mt-0.5">
             {(supplyPressure / 1000).toFixed(1)} kPa

@@ -92,7 +92,7 @@ export function computeEnergyReport(
       if (!buf) continue;
       const dt_h = (result[i].time - result[i - 1].time) / 3600;
       const P = buf.generatorPowerW;
-      const VL = buf.sensorTemp ?? 60;
+      const VL = buf.generatorSupplyTemp ?? buf.sensorTemp ?? 60;
       const cop = computeCOP(VL, outsideTemp);
       totalHeatWh += P * dt_h;
       totalElecWh += (P / cop) * dt_h;

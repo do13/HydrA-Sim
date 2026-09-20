@@ -30,7 +30,7 @@ export function exportSimulationCSV(result: SimulationResult): void {
       `${l}_leistung_W`,
       `${l}_ventil_pct`,
     ]),
-    ...(hasBuffer ? ['puffer_oben_C', 'puffer_unten_C', 'erzeuger_kW'] : []),
+    ...(hasBuffer ? ['puffer_oben_C', 'puffer_unten_C', 'erzeuger_kW', 'erzeuger_VL_C', 'erzeuger_RL_C', 'erzeuger_m3h'] : []),
   ];
 
   const rows = result.map(d => {
@@ -50,6 +50,9 @@ export function exportSimulationCSV(result: SimulationResult): void {
         d.buffer.topTemp.toFixed(1),
         d.buffer.bottomTemp.toFixed(1),
         (d.buffer.generatorPowerW / 1000).toFixed(2),
+        d.buffer.generatorSupplyTemp != null ? d.buffer.generatorSupplyTemp.toFixed(1) : '',
+        d.buffer.generatorReturnTemp != null ? d.buffer.generatorReturnTemp.toFixed(1) : '',
+        d.buffer.generatorFlowM3h != null ? d.buffer.generatorFlowM3h.toFixed(4) : '',
       );
     }
     return cols.join(',');

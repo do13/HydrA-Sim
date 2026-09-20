@@ -99,11 +99,50 @@ describe('Reihenpuffer – Topologie', () => {
     expect(topo.rlChain).toEqual([]);
     expect(topo.warnings.map(w => w.code)).toContain('series-buffer-in-supply-line');
   });
+
+  it('offener Eingang = impliziter Heizkreisrücklauf (empfohlene Zeichenweise)', () => {
+    const { nodes, edges } = makeSeriesLoop();
+    // Rücklaufleitung zum Puffer weglassen – nur buf.out → Erzeuger bleibt
+    const withoutReturnPipe = edges.filter(e => e.id !== 'e3');
+    const topo = discoverTopology(nodes, withoutReturnPipe);
+    expect(topo.rlChain.map(s => s.nodeId)).toEqual(['buf']);
+    expect(topo.rlChain[0].inEdgeId).toBeUndefined();
+    expect(topo.anchor).toEqual({ nodeId: 'buf', portId: 'in' });
+    expect(topo.implicitReturnPorts).toEqual([{ nodeId: 'buf', portId: 'in' }]);
+    // Keine Verdrahtungswarnung – nur der Hinweis, dass die Erzeugerpumpe im
+    // selben Kreislauf wie die Netzpumpe keine Volumenstrom-Vorgabe bewirkt
+    expect(topo.warnings.map(w => w.code)).toEqual(['generator-pump-params-ineffective']);
+  });
+
+  it('hängt der Puffer nicht im Rücklauf, wird gewarnt', () => {
+    const { nodes, edges } = makeSeriesLoop();
+    // Ausgang des Puffers nicht angeschlossen → nicht eingebunden
+    const dangling = edges.filter(e => e.id !== 'e4');
+    const topo = discoverTopology(nodes, dangling);
+    expect(topo.warnings.map(w => w.code)).toContain('series-buffer-not-in-return');
+  });
 });
 
 // ── Vorlauftemperatur ────────────────────────────────────────────────────────
 
 describe('Reihenpuffer – Vorlauftemperatur', () => {
+  it('impliziter Rücklauf liefert dasselbe Ergebnis wie explizit gezeichnet', () => {
+    const explicit = makeSeriesLoop();
+    const implicit = makeSeriesLoop();
+    const implicitEdges = implicit.edges.filter(e => e.id !== 'e3');
+    const a = runSimulation(explicit.nodes, explicit.edges, params);
+    const b = runSimulation(implicit.nodes, implicitEdges, params);
+    expect(a.error).toBeUndefined();
+    expect(b.error).toBeUndefined();
+    for (let i = 1; i < b.result.length; i++) {
+      // Die Rücklaufleitung zum Puffer ist nur 2 m DN20 – hier zählt der Effekt
+      expect(b.result[i].supplyTemp).toBeCloseTo(a.result[i].supplyTemp, 0);
+      expect(b.result[i].buffer!.topTemp).toBeCloseTo(a.result[i].buffer!.topTemp, 0);
+    }
+    // Und der Puffer wirkt (nicht wie die Fehlverdrahtung im Vorlauf)
+    expect(b.result[b.result.length - 1].buffer!.topTemp).not.toBeCloseTo(45, 1);
+  });
+
   it('VL = Pufferkopf + P / (ṁ · ρ · cp) mit dem Kreislaufvolumenstrom', () => {
     const { nodes, edges } = makeSeriesLoop();
     const { result, error } = runSimulation(nodes, edges, params);

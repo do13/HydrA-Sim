@@ -68,7 +68,9 @@ export function terminalsOf(node: HydraNode): Terminal[] {
     case 'tee':
       return [t('a', 'out'), t('b', 'out'), t('out', 'out')];
     case 'radiator':
-      return [t('in', 'in')];
+      // Vorlauf ein (links), Rücklauf aus (rechts) – ein Heizkörper gibt nur
+      // Rücklaufwasser ab, daher ist sein Ausgang immer `rl`.
+      return [t('in', 'in'), t('rl-out', 'out', 'rl')];
     case 'flow-bypass':
       return [t('in', 'in')];
   }
@@ -183,6 +185,7 @@ export function isOutPortOfPassThrough(node: HydraNode, handleId: string | null 
 export type TopologyWarningCode =
   | 'rail-conflict'
   | 'series-buffer-in-supply-line'
+  | 'series-buffer-not-in-return'
   | 'return-edge-in-supply-path'
   | 'rl-chain-branched'
   | 'generator-cold-in-unconnected'
@@ -298,10 +301,23 @@ export interface TopologyInfo {
   rlChainEdgeIds: string[];
   /** Geräte der Rücklaufkette, in Strömungsrichtung (Kundenrücklauf → RL-Senke). */
   rlChain: ChainStep[];
+  /**
+   * Leitungen des Primärkreises bei entkoppeltem 4-Anschluss-Puffer
+   * (Erzeuger → Puffer-Primärseite → Erzeuger). Der Volumenstrom dieses Kreises
+   * wird aus den Erzeugerpumpen-Parametern bestimmt.
+   */
+  primaryEdgeIds: string[];
   /** RL-Senke des betrachteten Kreises (z. B. `cold-in` des Erzeugers). */
   rlSink: { nodeId: string; portId: string } | null;
   /** Stelle, an der der Kundenrücklauf in die RL-Kette eintritt. */
   anchor: { nodeId: string; portId: string } | null;
+  /**
+   * Rücklauf-Anschlüsse, an denen der **implizite** Heizkreisrücklauf eintritt
+   * (nicht verdrahtet, z. B. `in` eines Reihenpuffers oder `sec-bot` eines
+   * 4-Anschluss-Puffers). Dort muss nichts gezeichnet werden – die UI weist
+   * darauf hin.
+   */
+  implicitReturnPorts: { nodeId: string; portId: string }[];
   warnings: TopologyWarning[];
 }
 
@@ -352,8 +368,10 @@ export function discoverTopology(
     vlUpstreamEdgeIds: [],
     rlChainEdgeIds: [],
     rlChain: [],
+    primaryEdgeIds: [],
     rlSink: null,
     anchor: null,
+    implicitReturnPorts: [],
     warnings,
   };
   if (!driver) return result;
@@ -367,6 +385,20 @@ export function discoverTopology(
   const supply = driverOutEdges[0] ?? info.find(i => i.edge.source === driver.id && matchesOutPort(driver, i.edge.sourceHandle));
   if (!supply) return result;
   result.supplyEdgeId = supply.edge.id;
+
+  // ── Primärkreis: Erzeuger + Primärseite eines 4-Anschluss-Puffers ────────
+  // Nur wenn der Erzeuger NICHT der Fahrer des Heizkreises ist, bildet er mit
+  // der Primärseite des Puffers einen eigenen (entkoppelten) Kreis.
+  const parallelBuf = nodes.find(n => n.type === 'buffer' && (n.data as BufferData).topology === 'parallel');
+  const genNode = nodes.find(n => n.type === 'heat-generator');
+  if (parallelBuf && genNode && driver.type !== 'heat-generator') {
+    for (const i of info) {
+      const touchesGen = i.source.id === genNode.id || i.target.id === genNode.id;
+      const touchesBuf = i.source.id === parallelBuf.id || i.target.id === parallelBuf.id;
+      if (touchesGen && touchesBuf) result.primaryEdgeIds.push(i.edge.id);
+    }
+  }
+  const isPrimaryEdge = (edgeId: string) => result.primaryEdgeIds.includes(edgeId);
 
   const canTraverseForward = (i: EdgeInfo): boolean => {
     if (i.rail !== 'rl') return true;
@@ -389,6 +421,7 @@ export function discoverTopology(
     for (const i of info) {
       if (i.edge.source !== cur.nodeId) continue;
       if (!allowed.includes(i.edge.sourceHandle ?? null)) continue;
+      if (isPrimaryEdge(i.edge.id)) continue; // Primärkreis hat einen eigenen Volumenstrom
       if (!canTraverseForward(i)) {
         warnings.push(emptyWarn(
           'return-edge-in-supply-path',
@@ -496,37 +529,77 @@ export function discoverTopology(
   // ── Warnung: Volumenstrom-Parameter der Erzeugerpumpe wirkungslos ────────
   // In einem einzigen Kreislauf bestimmt das Rohrnetz den Volumenstrom; die
   // Volumenstrom-Vorgaben der Erzeugerpumpe werden ignoriert (siehe Plan Phase 15).
-  const genInLoop = nodes.find(n => n.type === 'heat-generator');
   if (
-    genInLoop &&
+    genNode &&
     driver.type === 'pump' &&
-    result.rlSink?.nodeId === genInLoop.id &&
+    result.rlSink?.nodeId === genNode.id &&
     result.rlSink.portId === 'cold-in'
   ) {
-    const gd = genInLoop.data as { pumpMode?: string };
+    const gd = genNode.data as { pumpMode?: string };
     if (gd.pumpMode === 'constant' || gd.pumpMode === 'proportional') {
       warnings.push(emptyWarn(
         'generator-pump-params-ineffective',
         'Erzeugerpumpe im gleichen Kreislauf wie die Netzpumpe: ihre Volumenstrom-Vorgabe ' +
         'wirkt nicht, der Volumenstrom ergibt sich aus dem Rohrnetz.',
-        [genInLoop.id], []
+        [genNode.id], []
       ));
     }
   }
 
   // ── Warnungen: Reihenpuffer im Vorlauf gezeichnet ────────────────────────
+  const supplyLineWarned = new Set<string>();
   for (const node of nodes) {
     if (node.type !== 'buffer') continue;
     const d = node.data as BufferData;
     if (d.topology !== 'series-return') continue;
     const inEdge = info.find(i => i.edge.target === node.id && matchesSpecificInPort(node, i.edge.targetHandle, 'in'));
+    if (!inEdge) {
+      // Gewollt: hier tritt der implizite Heizkreisrücklauf ein (Phase 15)
+      result.implicitReturnPorts.push({ nodeId: node.id, portId: 'in' });
+    }
     if (inEdge && (inEdge.edge.id === result.supplyEdgeId || result.treeEdgeIds.has(inEdge.edge.id))) {
+      supplyLineWarned.add(node.id);
       warnings.push(emptyWarn(
         'series-buffer-in-supply-line',
         'Reihenpuffer (2-Anschluss) ist im Vorlauf gezeichnet. Fachlich gehört er in den Rücklauf ' +
         '(zwischen Heizkreisrücklauf und Erzeuger-Eingang).',
         [node.id], [inEdge.edge.id]
       ));
+    }
+  }
+
+  // ── Warnung: Reihenpuffer nicht in den Rücklauf eingebunden ──────────────
+  for (const node of nodes) {
+    if (node.type !== 'buffer') continue;
+    const d = node.data as BufferData;
+    if (d.topology !== 'series-return') continue;
+    if (supplyLineWarned.has(node.id)) continue; // bereits als Vorlauf-Einbau gemeldet
+    const outEdge = info.find(i => i.edge.source === node.id && pairWithOutPort(node, i.edge.sourceHandle) !== null);
+    const inChain = result.rlChain.some(s => s.nodeId === node.id);
+    if (!outEdge) {
+      warnings.push(emptyWarn(
+        'series-buffer-not-in-return',
+        'Reihenpuffer (2-Anschluss): Ausgang ist nicht angeschlossen – er ist nicht in den ' +
+        'Rücklauf zwischen Heizkreis und Erzeuger eingebunden.',
+        [node.id], []
+      ));
+    } else if (!inChain) {
+      warnings.push(emptyWarn(
+        'series-buffer-not-in-return',
+        'Reihenpuffer (2-Anschluss) liegt nicht in der Rücklaufkette des betrachteten Kreises.',
+        [node.id], [outEdge.edge.id]
+      ));
+    }
+  }
+
+  // ── Hinweis: impliziter Sekundärrücklauf am 4-Anschluss-Puffer ────────────
+  for (const node of nodes) {
+    if (node.type !== 'buffer') continue;
+    const d = node.data as BufferData;
+    if (d.topology !== 'parallel') continue;
+    const fed = info.some(i => i.edge.target === node.id && i.edge.targetHandle === 'sec-bot');
+    if (!fed && result.driverNodeId !== null) {
+      result.implicitReturnPorts.push({ nodeId: node.id, portId: 'sec-bot' });
     }
   }
 

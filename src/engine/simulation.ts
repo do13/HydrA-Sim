@@ -50,6 +50,16 @@ export interface SimDataPoint {
     generatorPowerW: number;
     generatorPowerPercent: number;
     primaryFlowM3h: number;
+    /** Volumenstrom, der den Erzeuger tatsächlich durchströmt [m³/h]. */
+    generatorFlowM3h?: number;
+    /**
+     * Temperatur am Erzeuger-Eintritt (Primärrücklauf).
+     * Bei Pufferbetrieb ist das der **Pufferboden** – der Heizkreisrücklauf wird
+     * im Puffer hochgemischt und ist deshalb kälter als der Erzeuger-Rücklauf.
+     */
+    generatorReturnTemp?: number;
+    /** Temperatur am Erzeuger-Austritt (Primärvorlauf) [°C]. */
+    generatorSupplyTemp?: number;
     generatorOn: boolean;
     sensorTemp: number;
     lockoutActive: boolean;
@@ -165,6 +175,8 @@ export function runSimulation(
   const rlChain = topo.rlChain;
   /** Liegt ein Reihenpuffer tatsächlich im Rücklauf dieses Kreises? */
   const seriesBufInReturn = rlChain.some(s => s.type === 'buffer');
+  /** Entkoppelter Erzeuger-/Primärkreis (4-Anschluss-Puffer vorhanden)? */
+  const decoupledPrimary = topo.primaryEdgeIds.length > 0;
 
   // ── Generator state ───────────────────────────────────────────────────────
   let generatorOn      = false;
@@ -294,6 +306,16 @@ export function runSimulation(
     // 5. Generator and buffer snapshot for data point
     let bufferSnap: SimDataPoint['buffer'];
     if (hasBuffer || genData) {
+      // Erzeuger-Vor- und -Rücklauftemperatur (Primärseite). Bei Pufferbetrieb saugt
+      // der Erzeuger den Pufferboden an – der Heizkreisrücklauf wird im Puffer
+      // hochgemischt, der Erzeuger-Rücklauf ist also wärmer als der Heizkreisrücklauf.
+      const generatorOnBuffer = decoupledPrimary || !!legacyBufData;
+      const generatorReturnTemp = generatorOnBuffer
+        ? (bufferTemps[0] ?? bufInitTemp)
+        : T_gen_inlet;
+      const generatorLiftFlowM3h = generatorOnBuffer ? primaryFlowM3h : loopFlowM3h;
+      const generatorSupplyTemp = generatorReturnTemp
+        + generatorPowerW / (Math.max(1e-6, generatorLiftFlowM3h / 3600) * RHO_CP_WATER);
       // Always use getGeneratorSensorTemp: correctly falls back to supplyTemp when no buffer
       const sensorTemp = genData
         ? getGeneratorSensorTemp(bufferTemps, genData.sensor, hydraulics.nodeReturnTemps, supplyTemp)
@@ -307,6 +329,9 @@ export function runSimulation(
         generatorPowerW,
         generatorPowerPercent: maxPow > 0 ? (generatorPowerW / maxPow) * 100 : 0,
         primaryFlowM3h,
+        generatorFlowM3h: decoupledPrimary ? primaryFlowM3h : hydraulics.totalFlowM3h,
+        generatorReturnTemp,
+        generatorSupplyTemp,
         generatorOn,
         sensorTemp,
         lockoutActive: lockoutNow,
@@ -395,12 +420,18 @@ export function runSimulation(
         generatorOn = generatorPowerW > 0;
       }
 
-      // Compute primary flow for next step
-      primaryFlowM3h = computePrimaryFlow(
-        genData.pumpMode, generatorPowerW, genData.maxPower, genData.minPower,
-        genData.pumpMinFlow, genData.pumpMaxFlow, genData.pumpConstantFlow,
-        hydraulics.totalFlowM3h
-      );
+      // Primär-/Erzeugervolumenstrom für den nächsten Schritt.
+      // Druck-/Kennlinienmodi des entkoppelten Primärkreises löst der Solver
+      // (Rohrnetz + Pumpenkennlinie); Volumenstrom-Vorgaben kommen aus den Parametern.
+      const pressureMode = genData.pumpMode === 'constant-pressure'
+        || genData.pumpMode === 'proportional-pressure';
+      primaryFlowM3h = (decoupledPrimary && pressureMode && hydraulics.primaryFlowM3h != null)
+        ? hydraulics.primaryFlowM3h
+        : computePrimaryFlow(
+            genData.pumpMode, generatorPowerW, genData.maxPower, genData.minPower,
+            genData.pumpMinFlow, genData.pumpMaxFlow, genData.pumpConstantFlow,
+            hydraulics.totalFlowM3h
+          );
 
     // 7b. Legacy buffer-source generator control
     } else if (legacyBufData && bufferTemps.length > 0) {

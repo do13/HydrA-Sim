@@ -1,6 +1,7 @@
-import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData } from '../types';
+import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData, HeatGeneratorData } from '../types';
 import { computeRadiatorHeat } from './thermodynamics';
 import { discoverTopology, type TopologyInfo } from './topology';
+import { computePrimaryFlow } from './bufferStorage';
 
 // ── Physical constants ────────────────────────────────────────────────────────
 
@@ -206,6 +207,59 @@ function buildSubtree(
   return null;
 }
 
+// ── Primary circuit of a decoupled buffer ────────────────────────────────────
+
+/**
+ * Volumenstrom des Erzeuger-/Primärkreises bei entkoppeltem 4-Anschluss-Puffer.
+ *
+ * Der Primärkreis wird nicht vom Heizkreis-Solver bestimmt, sondern von den
+ * Parametern der Erzeugerpumpe:
+ *  - Druck-/Kennlinienmodi → Lösung aus Primärkreis-Widerstand und Pumpenkennlinie
+ *  - Volumenstrom-Vorgaben → konfigurierter bzw. leistungsproportionaler Wert
+ *
+ * @param overrideFlowM3h von außen vorgegebener Volumenstrom (z. B. leistungs-
+ *   proportional aus dem Simulationsschritt); hat Vorrang vor der Auslegung.
+ */
+export function solvePrimaryCircuit(
+  gd: HeatGeneratorData,
+  R_prim: number,
+  secondaryFlowM3h: number,
+  overrideFlowM3h?: number
+): { flowM3h: number; pumpPressurePa: number } {
+  const R = Math.max(1, R_prim);
+  const mode = gd.pumpMode;
+
+  if (mode === 'constant-pressure') {
+    const target = gd.pumpConstantPressure ?? (gd.pumpMaxHead ?? 3) * 10000;
+    let dp = target;
+    let Q_m3s = Math.sqrt(Math.max(0, target / R));
+    if (gd.pumpApplyCurveLimit && gd.pumpMaxHead && gd.pumpMaxPower) {
+      const envP = pumpPhysicalMaxHead(gd.pumpMaxHead, gd.pumpMaxPower, Q_m3s * 3600);
+      if (envP < target) { dp = envP; Q_m3s = Math.sqrt(Math.max(0, envP / R)); }
+    }
+    return { flowM3h: Q_m3s * 3600, pumpPressurePa: dp };
+  }
+
+  if (mode === 'proportional-pressure') {
+    const op = solvePropPressureOperatingPoint(
+      (gd.pumpMaxHead ?? 3) * 10000,
+      (gd.pumpMaxFlow ?? 1) / 3600,
+      R,
+      gd.pumpApplyCurveLimit ? (gd.pumpMaxHead ?? 0) : 0,
+      gd.pumpApplyCurveLimit ? (gd.pumpMaxPower ?? 0) : 0
+    );
+    return { flowM3h: op.Q_m3s * 3600, pumpPressurePa: op.pumpPressure };
+  }
+
+  // Volumenstrom-Vorgabe: konstant, proportional (Auslegung = Volllast) oder Sekundärkreis
+  const flowM3h = overrideFlowM3h ?? computePrimaryFlow(
+    mode, gd.maxPower, gd.maxPower, gd.minPower,
+    gd.pumpMinFlow, gd.pumpMaxFlow, gd.pumpConstantFlow, secondaryFlowM3h
+  );
+  const Q_m3s = Math.max(0, flowM3h) / 3600;
+  return { flowM3h, pumpPressurePa: R * Q_m3s * Q_m3s };
+}
+
 // ── Public types ──────────────────────────────────────────────────────────────
 
 export interface RadiatorFlow {
@@ -226,6 +280,10 @@ export interface HydraulicResult {
   nodeReturnTemps: Map<string, number>;   // nodeId → °C return temperature
   totalFlowM3h: number;
   pumpPressurePa: number;
+  /** Volumenstrom des Erzeugerkreises (Primärkreis bei entkoppeltem Puffer) [m³/h]. */
+  primaryFlowM3h?: number;
+  /** Druck am Erzeugerausgang (Primärpumpe) [Pa]. */
+  primaryPumpPressurePa?: number;
   /** Abgeleitete Fluid-Rolle je Kante (`vl` | `rl` | `both`). */
   railByEdge?: Map<string, PipeRail>;
   /** Topologische Auswertung (Ketten, Warnungen) – Grundlage für die Thermik. */
@@ -452,6 +510,64 @@ export function solveHydraulics(
 
   distributeNode(downstream, Math.max(0, pumpPressure - dpMain), s, mainCap);
 
+  // ── Entkoppelter Erzeuger-/Primärkreis (4-Anschluss-Puffer) ──────────────
+  // Der Primärkreis wird von der Erzeugerpumpe getrieben; sein Volumenstrom ist
+  // unabhängig vom Heizkreis und wird hier sichtbar gemacht (Kanten + Druck).
+  let primaryFlowM3h: number | undefined;
+  let primaryPumpPressurePa: number | undefined;
+  if (topology.primaryEdgeIds.length > 0 && generatorNode) {
+    const gd = generatorNode.data as HeatGeneratorData;
+    const solved = solvePrimaryCircuit(
+      gd, chainR(topology.primaryEdgeIds), Q_total * 3600, options?.generatorFlow
+    );
+    primaryFlowM3h = solved.flowM3h;
+    primaryPumpPressurePa = solved.pumpPressurePa;
+    const Q_prim = Math.max(0, solved.flowM3h) / 3600;
+    for (const edgeId of topology.primaryEdgeIds) {
+      const e = edgeById.get(edgeId);
+      if (!e) continue;
+      s.edgeFlows.set(edgeId, solved.flowM3h);
+      s.edgePressureDrops.set(edgeId, pipeR(e.data as PipeData, railOf(edgeId)) * Q_prim * Q_prim);
+    }
+    s.nodePressures.set(generatorNode.id, solved.pumpPressurePa);
+  }
+
+  // ── Rücklaufleitungen des Kundenkreises (Anzeige) ────────────────────────
+  // Gezeichnete Rücklaufrohre (z. B. Heizkörper → Rücklauf-Sammler → Puffer)
+  // führen dieselben Ströme wie die zugehörigen Vorlaufzweige. Sie werden von
+  // den Blättern rückwärts aufsummiert, damit die Rohre Werte anzeigen.
+  {
+    const isPrimary = (edgeId: string) => topology.primaryEdgeIds.includes(edgeId);
+    const returnEdges = edges.filter(e =>
+      railOf(e.id) === 'rl' && !s.edgeFlows.has(e.id) && !isPrimary(e.id)
+    );
+    if (returnEdges.length > 0) {
+      const leafFlow = new Map(s.radiatorFlows.map(f => [f.nodeId, f.flowM3h]));
+      const incoming = new Map<string, PipeEdgeData[]>();
+      for (const e of returnEdges) {
+        const list = incoming.get(e.target) ?? [];
+        list.push(e);
+        incoming.set(e.target, list);
+      }
+      const memo = new Map<string, number>();
+      const outflowOf = (nodeId: string): number => {
+        const cached = memo.get(nodeId);
+        if (cached !== undefined) return cached;
+        memo.set(nodeId, 0); // Zyklusschutz
+        let q = leafFlow.get(nodeId) ?? 0;
+        for (const e of incoming.get(nodeId) ?? []) q += outflowOf(e.source);
+        memo.set(nodeId, q);
+        return q;
+      };
+      for (const e of returnEdges) {
+        const flowM3h = outflowOf(e.source);
+        const Q = flowM3h / 3600;
+        s.edgeFlows.set(e.id, flowM3h);
+        s.edgePressureDrops.set(e.id, pipeR(e.data as PipeData, railOf(e.id)) * Q * Q);
+      }
+    }
+  }
+
   // Backwards pass: propagate return temperatures from leaves to root
   const nodeReturnTemps = new Map<string, number>();
   const circuitReturnTemp = computeReturnTemps(downstream, s.radiatorFlows, s.edgeFlows, nodeReturnTemps);
@@ -469,6 +585,8 @@ export function solveHydraulics(
     nodeReturnTemps,
     totalFlowM3h: Q_total * 3600,
     pumpPressurePa: pumpPressure,
+    primaryFlowM3h,
+    primaryPumpPressurePa,
     railByEdge: topology.railByEdge,
     topology,
   };

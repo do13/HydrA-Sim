@@ -2,6 +2,16 @@ import { getBezierPath, EdgeLabelRenderer, BaseEdge, useReactFlow } from '@xyflo
 import type { EdgeProps } from '@xyflow/react';
 import type { PipeEdgeData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
+import { useTopology } from '../../context/TopologyContext';
+
+// ── Leitungsfarbe nach Fluid-Rolle (Phase 15) ────────────────────────────────
+const RAIL_COLOURS = {
+  vl: '#ef4444',   // Vorlauf
+  rl: '#3b82f6',   // Rücklauf
+  both: '#6366f1', // Einlinien-Darstellung (VL + RL)
+} as const;
+
+const RAIL_LABELS = { vl: 'VL', rl: 'RL', both: '' } as const;
 
 export function PipeEdge({
   id,
@@ -15,6 +25,8 @@ export function PipeEdge({
     targetX, targetY, targetPosition,
   });
   const hydraulics = useHydraulics();
+  const topology = useTopology();
+  const rail = topology?.railByEdge.get(id) ?? 'both';
   const computedFlow = hydraulics?.edgeFlows.get(id);
   const pressureDrop = hydraulics?.edgePressureDrops.get(id);
   const { setEdges, getViewport } = useReactFlow();
@@ -52,8 +64,8 @@ export function PipeEdge({
         id={id}
         path={edgePath}
         style={{
-          stroke: selected ? '#2563eb' : computedFlow !== undefined ? '#6366f1' : '#94a3b8',
-          strokeWidth: selected ? 3 : 2,
+          stroke: selected ? '#2563eb' : RAIL_COLOURS[rail],
+          strokeWidth: selected ? 3 : rail === 'both' ? 2 : 2.5,
         }}
       />
       {data && (
@@ -66,7 +78,18 @@ export function PipeEdge({
             }}
             onMouseDown={handleMouseDown}
           >
-            <span>{data.length} m · DN{data.innerDiameter}</span>
+            <span className="flex items-center gap-1">
+              {rail !== 'both' && (
+                <span
+                  className="font-semibold"
+                  style={{ color: RAIL_COLOURS[rail] }}
+                  title={rail === 'vl' ? 'Nur Vorlauf' : 'Nur Rücklauf'}
+                >
+                  {RAIL_LABELS[rail]}
+                </span>
+              )}
+              <span>{data.length} m · DN{data.innerDiameter}</span>
+            </span>
             {computedFlow !== undefined && (
               <span className="block text-indigo-600 font-medium">
                 {computedFlow.toFixed(3)} m³/h
