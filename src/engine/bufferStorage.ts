@@ -208,6 +208,8 @@ export function computePrimaryFlow(
  * Advance buffer in series-return topology (single flow path).
  * Water flows in at T_in (index 0, bottom/cold side) and out at index N-1 (top/warm side).
  * T array is mutated in-place.
+ *
+ * @returns Austrittstemperatur des Wassers (= Pufferkopf **vor** dem Zeitschritt) [°C]
  */
 export function stepBufferSeries(
   T: number[],
@@ -215,12 +217,15 @@ export function stepBufferSeries(
   T_in: number,
   dt: number,
   cfg: BufferConfig
-): void {
+): number {
+  if (T.length === 0) return T_in;
+  const outletTemp = T[T.length - 1];
   // Re-use the existing stepBuffer with equal primary and secondary flows.
   // primary enters at top (N-1), secondary enters at bottom (0).
   // For series-return the roles are reversed: cold water enters at bottom (index 0)
-  // and exits warm at top (index N-1). We achieve this by treating the incoming
+  // and exits warm at top (N-1). We achieve this by treating the incoming
   // return flow as "secondary" (enters at bottom) with Q_sec = Q_circuit,
   // and no primary inflow (Q_prim = 0).
-  stepBuffer(T, 0, Q_m3s, T[T.length - 1], T_in, dt, cfg);
+  stepBuffer(T, 0, Q_m3s, outletTemp, T_in, dt, cfg);
+  return outletTemp;
 }

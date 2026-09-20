@@ -1,5 +1,6 @@
 import { solveHydraulics, thermostatPos } from './hydraulics';
 import { computeRadiatorHeat, getExternalHeatPowerAtTime } from './thermodynamics';
+import { discoverTopology } from './topology';
 import {
   stepBuffer, generatorOutletTemp, generatorOnOffPower,
   getGeneratorSensorTemp, computeVariablePower, isLockoutActive,
@@ -31,6 +32,10 @@ export interface SimDataPoint {
     valvePos: number;
   }[];
   totalFlowM3h: number;
+  /** Vorlauftemperatur am Eintritt des Heizkreises [°C]. */
+  supplyTemp: number;
+  /** Gemischte Rücklauftemperatur des Heizkreises [°C]. */
+  returnTemp: number;
   hydraulic: {
     edgeFlows: Record<string, number>;
     edgePressureDrops: Record<string, number>;
@@ -48,6 +53,10 @@ export interface SimDataPoint {
     generatorOn: boolean;
     sensorTemp: number;
     lockoutActive: boolean;
+  };
+  vlrlTemps: {
+    vlTemp: number;
+    rlTemp: number;
   };
 }
 
@@ -150,6 +159,13 @@ export function runSimulation(
     turbulenceFactor: bufTurb,
   };
 
+  // ── Topologie (Phase 15): Rollen und Rücklaufkette ────────────────────────
+  const topo = discoverTopology(nodes, edges);
+  /** Geräte der Rücklaufkette (z. B. Reihenpuffer) in Strömungsrichtung. */
+  const rlChain = topo.rlChain;
+  /** Liegt ein Reihenpuffer tatsächlich im Rücklauf dieses Kreises? */
+  const seriesBufInReturn = rlChain.some(s => s.type === 'buffer');
+
   // ── Generator state ───────────────────────────────────────────────────────
   let generatorOn      = false;
   let generatorPowerW  = 0;
@@ -158,21 +174,28 @@ export function runSimulation(
   let T_gen_inlet = bufLayers > 0 ? bufferTemps[bufferTemps.length - 1] : fixedSupplyTemp;
   // Bypass control uses heating-circuit-only flow (radiators, no bypass) to avoid self-oscillation
   let lastHeatingFlowM3h = primaryFlowM3h;
+  // Tatsächlicher Volumenstrom des hydraulischen Kreises (Ergebnis des Solvers).
+  // In Ein-Kreis-Schaltungen ist er identisch mit dem Erzeuger-Volumenstrom, in
+  // Schaltungen mit Puffer/Weiche unterscheidet er sich davon.
+  let loopFlowM3h = primaryFlowM3h;
 
   // ── Supply temperature getter ─────────────────────────────────────────────
   const RHO_CP_WATER = 975 * 4180;
+  /**
+   * Vorlauftemperatur des Heizkreises.
+   *
+   * Wichtig (Phase 15): Der Temperaturhub des Erzeugers wird mit dem
+   * **tatsächlichen Kreislaufvolumenstrom** gerechnet, nicht mit der
+   * Pumpenvorgabe. Bei entkoppelten Kreisen (Parallelpuffer) liefert der
+   * Pufferkopf die Vorlauftemperatur.
+   */
   const getSupplyTemp = (): number => {
     if (legacyBufData && bufferTemps.length > 0) return bufferTemps[bufferTemps.length - 1];
     if (isParallelBuf && bufferTemps.length > 0)  return bufferTemps[bufferTemps.length - 1];
-    if (isSeriesBuf && genData) {
-      // Series: generator adds heat to water coming out of buffer top
-      const inlet = bufferTemps.length > 0 ? bufferTemps[bufferTemps.length - 1] : T_gen_inlet;
-      const Q_m3s = Math.max(1e-6, primaryFlowM3h / 3600);
-      return inlet + generatorPowerW / (Q_m3s * RHO_CP_WATER);
-    }
     if (genData) {
-      // No buffer: generator adds heat to circuit return
-      const Q_m3s = Math.max(1e-6, primaryFlowM3h / 3600);
+      // Ein Kreislauf: Erzeuger hebt die Temperatur des ihm zugeführten Wassers
+      // (Austritt der Rücklaufkette, z. B. Pufferkopf) um ΔT = P / (ṁ · cp) an.
+      const Q_m3s = Math.max(1e-6, loopFlowM3h / 3600);
       return T_gen_inlet + generatorPowerW / (Q_m3s * RHO_CP_WATER);
     }
     return fixedSupplyTemp;
@@ -247,6 +270,9 @@ export function runSimulation(
     });
     if (hydraulics.error && step === 0) return { result: [], truncated: false, error: hydraulics.error };
 
+    // Tatsächlicher Kreislaufvolumenstrom (Basis für den Temperaturhub des Erzeugers)
+    if (hydraulics.totalFlowM3h > 0) loopFlowM3h = hydraulics.totalFlowM3h;
+
     // 4. Thermal state for each radiator
     const radData = radiatorNodes.map(n => {
       const d = n.data as RadiatorData;
@@ -261,6 +287,9 @@ export function runSimulation(
         availablePressurePa: radFlow?.availablePressurePa ?? 0,
       };
     });
+
+    // Gemischte Rücklauftemperatur des Heizkreises (vor der Puffer-/Kettenrechnung)
+    const T_circ_return = avgReturnTemp(radData, bufferTemps[0] ?? bufInitTemp);
 
     // 5. Generator and buffer snapshot for data point
     let bufferSnap: SimDataPoint['buffer'];
@@ -297,6 +326,8 @@ export function runSimulation(
         };
       }),
       totalFlowM3h: hydraulics.totalFlowM3h,
+      supplyTemp,
+      returnTemp: T_circ_return,
       hydraulic: {
         edgeFlows: Object.fromEntries(hydraulics.edgeFlows),
         edgePressureDrops: Object.fromEntries(hydraulics.edgePressureDrops),
@@ -305,6 +336,10 @@ export function runSimulation(
         pumpPressurePa: hydraulics.pumpPressurePa,
       },
       buffer: bufferSnap,
+      vlrlTemps: {
+        vlTemp: bufferTemps[bufferTemps.length - 1] ?? bufInitTemp,
+        rlTemp: bufferTemps[0] ?? bufInitTemp,
+      },
     });
     if (step === stepsToRun) break;
 
@@ -379,8 +414,7 @@ export function runSimulation(
     }
 
     // 8. Buffer thermal update
-    const T_circ_return = avgReturnTemp(radData, bufferTemps[0] ?? bufInitTemp);
-
+    let chainRan = false;
     if (legacyBufData && bufferTemps.length > 0) {
       const Q_sec = hydraulics.totalFlowM3h / 3600;
       const Q_prim = primaryFlowM3h / 3600;
@@ -389,16 +423,28 @@ export function runSimulation(
 
     } else if (newBufData && bufferTemps.length > 0) {
       if (isParallelBuf && genData) {
-        // Generator charges from buffer bottom → buffer top
+        // Generator charges from buffer bottom → buffer top (decoupled circuits)
         const Q_sec  = hydraulics.totalFlowM3h / 3600;
         const Q_prim = primaryFlowM3h / 3600;
         const T_prim_in = generatorOutletTemp(bufferTemps[0], Q_prim, generatorPowerW);
         stepBuffer(bufferTemps, Q_prim, Q_sec, T_prim_in, T_circ_return, dt, bufCfg);
-      } else if (isSeriesBuf) {
-        // Entire circuit flow passes through buffer in return line
-        const Q_circuit = hydraulics.totalFlowM3h / 3600;
-        stepBufferSeries(bufferTemps, Q_circuit, T_circ_return, dt, bufCfg);
+      } else if (isSeriesBuf && seriesBufInReturn) {
+        // 2-Anschluss-Puffer liegt im Rücklauf: der gesamte Kreisvolumenstrom
+        // durchströmt ihn von unten nach oben. Die Geräte der Kette werden in
+        // Strömungsrichtung durchlaufen; der Austritt speist den Erzeuger.
+        chainRan = true;
+        let T = T_circ_return;
+        for (const step of rlChain) {
+          const node = nodes.find(n => n.id === step.nodeId);
+          if (node?.type === 'buffer') {
+            T = stepBufferSeries(bufferTemps, hydraulics.totalFlowM3h / 3600, T, dt, bufCfg);
+          }
+          // Pumpen sind thermisch neutral (Verlustleistung wird vernachlässigt).
+        }
+        T_gen_inlet = T;
       }
+      // Fall "Reihenpuffer im Vorlauf gezeichnet": bewusst keine thermische
+      // Wirkung – die Topologie-Warnung weist auf die Fehlverdrahtung hin.
     }
 
     // 9. Energy balance accumulation for generator and buffer
@@ -412,9 +458,8 @@ export function runSimulation(
     }
 
     // 10. Update generator inlet temperature for next step
-    if (isSeriesBuf && bufferTemps.length > 0) {
-      T_gen_inlet = bufferTemps[bufferTemps.length - 1];
-    } else if (!hasBuffer && genData) {
+    if (!chainRan && !hasBuffer && genData) {
+      // Ein Kreislauf ohne Puffer: der Erzeuger saugt den Heizkreisrücklauf an
       T_gen_inlet = T_circ_return;
     }
 

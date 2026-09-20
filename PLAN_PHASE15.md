@@ -12,7 +12,7 @@
 |---|---|---|
 | 1 | `src/engine/topology.ts` – Anschlüsse, Rollen, Ketten, Warnungen | ✅ fertig |
 | 2 | `src/engine/hydraulics.ts` – `pipeR(rail)`, `R_System = VL + Baum + RL` | ✅ fertig |
-| 3 | Thermik: Generatorhub mit Kreislaufvolumenstrom, RL-Kette wirksam machen | ⬜ offen |
+| 3 | Thermik: Generatorhub mit Kreislaufvolumenstrom, RL-Kette wirksam machen | ✅ fertig |
 | 4 | Validierungswarnungen im UI | ⬜ offen |
 | 5 | UI: Kantenfarben VL/RL, Label-Temperaturen, Panel-Hinweise | ⬜ offen |
 | 6 | Beispiele + Doku | ⬜ offen |
@@ -39,6 +39,36 @@ zählt jetzt **einmal** mit ihrer echten Länge in den Kreislaufwiderstand; vorh
 „nur Optik“ (Pumpe) bzw. wurde gar nicht gerechnet. Die Volumenströme solcher Netze sind
 deshalb minimal kleiner. Alle `both`-Kanten (klassische Einlinien-Netze) bleiben
 zahlenmäßig **unverändert** – durch das Regressions-Orakel abgesichert.
+
+### Schritt 3 – Thermik (2026-09-20)
+
+* `simulation.ts`: Der Temperaturhub des Erzeugers wird mit dem **tatsächlichen
+  Kreislaufvolumenstrom** gerechnet (`loopFlowM3h` aus dem Solver) statt mit der
+  Pumpenvorgabe. Vorher: 0,5 m³/h angesetzt bei 0,11 m³/h Kreislauf → VL ~4,5× zu niedrig
+  und Energie ohne Senke.
+* `simulation.ts`: Bei einem Reihenpuffer **im Rücklauf** wird die RL-Kette in
+  Strömungsrichtung durchlaufen (`topo.rlChain`); `stepBufferSeries()` liefert die
+  Austrittstemperatur (= Pufferkopf vor dem Schritt), die den Erzeuger speist.
+* `bufferStorage.ts`: `stepBufferSeries()` gibt die Austrittstemperatur zurück.
+* `topology.ts`: `rlChain: ChainStep[]` (geordnete Gerätekette mit Zu-/Ablaufkanten) und
+  Warnung `generator-pump-params-ineffective` (Erzeugerpumpe im selben Kreislauf wie die
+  Netzpumpe → Volumenstrom-Vorgabe wirkungslos).
+* `SimDataPoint`: neu `supplyTemp` (VL am Heizkreis) und `returnTemp` (gemischter
+  Heizkreisrücklauf) → VL/RL sind erstmals sichtbar/prüfbar.
+* Tests: `src/__tests__/seriesBuffer.test.ts` (8 Tests) – exakte
+  $VL = T_\text{Pufferkopf} + P/(\dot m\rho c_p)$-Beziehung, „Verdrahtung entscheidet“
+  (RL- vs. VL-Position liefern unterschiedliche Ergebnisse; vorher identisch),
+  Speicherentladung bei gesperrtem Erzeuger, Wasserbilanz-Residual < 5 %.
+
+**Bewusste Festlegungen in Schritt 3**
+
+* Reihenpuffer **im Vorlauf** gezeichnet → nur Warnung, keine thermische Wirkung (der
+  Speicher bleibt unangetastet). Die Zeichnung soll maßgeblich sein, deshalb keine stille
+  „Als-ob-Rücklauf“-Interpretation mehr.
+* Die Rohrwassermasse der Geräteleitungen (VL-/RL-Kette) wird **nicht** bilanziert: das
+  Modell hat keinen Wasserspeicher-Zustand der Kette, und da diese Wärme nirgends als
+  Senke auftaucht, entsteht daraus auch kein Bilanzresidual. (Abweichung zur ursprünglichen
+  Planung in §5; bei Bedarf später über einen Kreiswasser-Zustand nachrüstbar.)
 
 ---
 

@@ -185,7 +185,8 @@ export type TopologyWarningCode =
   | 'series-buffer-in-supply-line'
   | 'return-edge-in-supply-path'
   | 'rl-chain-branched'
-  | 'generator-cold-in-unconnected';
+  | 'generator-cold-in-unconnected'
+  | 'generator-pump-params-ineffective';
 
 export interface TopologyWarning {
   code: TopologyWarningCode;
@@ -273,6 +274,16 @@ export function classifyEdges(nodes: HydraNode[], edges: PipeEdgeData[]): Map<st
 
 export type DriverKind = 'pump' | 'heat-generator';
 
+/** Ein Gerät in der VL- oder RL-Kette, in Strömungsrichtung geordnet. */
+export interface ChainStep {
+  nodeId: string;
+  type: HydraNode['type'];
+  /** Kante, über die die Kette in dieses Gerät eintritt (fehlt = Kundenrücklauf/Anker). */
+  inEdgeId?: string;
+  /** Kante, über die die Kette das Gerät verlässt. */
+  outEdgeId?: string;
+}
+
 export interface TopologyInfo {
   railByEdge: Map<string, PipeRail>;
   driverNodeId: string | null;
@@ -285,6 +296,8 @@ export interface TopologyInfo {
   vlUpstreamEdgeIds: string[];
   /** Explizite RL-Geräteleitungen zwischen Anker und RL-Senke. */
   rlChainEdgeIds: string[];
+  /** Geräte der Rücklaufkette, in Strömungsrichtung (Kundenrücklauf → RL-Senke). */
+  rlChain: ChainStep[];
   /** RL-Senke des betrachteten Kreises (z. B. `cold-in` des Erzeugers). */
   rlSink: { nodeId: string; portId: string } | null;
   /** Stelle, an der der Kundenrücklauf in die RL-Kette eintritt. */
@@ -338,6 +351,7 @@ export function discoverTopology(
     treeEdgeIds: new Set<string>(),
     vlUpstreamEdgeIds: [],
     rlChainEdgeIds: [],
+    rlChain: [],
     rlSink: null,
     anchor: null,
     warnings,
@@ -430,6 +444,7 @@ export function discoverTopology(
   }
 
   // ── RL-Kette: von der Senke rückwärts bis zum Kundenrücklauf ─────────────
+  const reverseSteps: ChainStep[] = [];
   if (result.rlSink) {
     let cursor: { nodeId: string; portId: string } = { ...result.rlSink };
     for (let guard = 0; guard < 64; guard++) {
@@ -459,7 +474,43 @@ export function discoverTopology(
         break;
       }
       result.rlChainEdgeIds.push(incoming.edge.id);
+      reverseSteps.push({ nodeId: incoming.source.id, type: incoming.source.type, outEdgeId: incoming.edge.id });
       cursor = { nodeId: incoming.source.id, portId: pair.inId };
+    }
+  }
+
+  // Geräte der Kette in Strömungsrichtung (Anker → RL-Senke) und deren Zulaufkanten
+  result.rlChain = reverseSteps.reverse();
+  for (const step of result.rlChain) {
+    const node = byId.get(step.nodeId);
+    const outEdge = info.find(i => i.edge.id === step.outEdgeId);
+    if (!node || !outEdge) continue;
+    const pair = pairWithOutPort(node, outEdge.edge.sourceHandle);
+    if (!pair) continue;
+    const inEdge = info.find(i =>
+      i.edge.target === step.nodeId && matchesSpecificInPort(node, i.edge.targetHandle, pair.inId)
+    );
+    step.inEdgeId = inEdge?.edge.id;
+  }
+
+  // ── Warnung: Volumenstrom-Parameter der Erzeugerpumpe wirkungslos ────────
+  // In einem einzigen Kreislauf bestimmt das Rohrnetz den Volumenstrom; die
+  // Volumenstrom-Vorgaben der Erzeugerpumpe werden ignoriert (siehe Plan Phase 15).
+  const genInLoop = nodes.find(n => n.type === 'heat-generator');
+  if (
+    genInLoop &&
+    driver.type === 'pump' &&
+    result.rlSink?.nodeId === genInLoop.id &&
+    result.rlSink.portId === 'cold-in'
+  ) {
+    const gd = genInLoop.data as { pumpMode?: string };
+    if (gd.pumpMode === 'constant' || gd.pumpMode === 'proportional') {
+      warnings.push(emptyWarn(
+        'generator-pump-params-ineffective',
+        'Erzeugerpumpe im gleichen Kreislauf wie die Netzpumpe: ihre Volumenstrom-Vorgabe ' +
+        'wirkt nicht, der Volumenstrom ergibt sich aus dem Rohrnetz.',
+        [genInLoop.id], []
+      ));
     }
   }
 
