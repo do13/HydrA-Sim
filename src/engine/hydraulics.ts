@@ -409,10 +409,10 @@ export function solveHydraulics(
   }, 0);
 
   // Gesamtwiderstand des betrachteten Kreises: VL-Zuführung + Kunden-Baum + RL-Kette
-  const R_system = R_main
+  const R_series = R_main
     + chainR(topology.vlUpstreamEdgeIds)
-    + nodeR(downstream)
     + chainR(topology.rlChainEdgeIds);
+  const R_system = R_series + nodeR(downstream);
 
   let Q_total: number, pumpPressure: number;
   if (pump) {
@@ -516,7 +516,12 @@ export function solveHydraulics(
     s.edgePressureDrops.set(driverInEdge.id, pipeR(driverInEdge.data as PipeData, railOf(driverInEdge.id)) * Q_total * Q_total);
   }
 
-  distributeNode(downstream, Math.max(0, pumpPressure - dpMain), s, mainCap);
+  // Der Kunden-Baum wird mit dem Druck versorgt, der nach **allen in Reihe
+  // liegenden** Anteilen übrig bleibt (Hauptleitung, VL-Zuführung, RL-Kette).
+  // Wird die RL-Kette hier nicht abgezogen, ziehen die Parallelzweige zusammen
+  // mehr Volumenstrom als der Kreis führt – die Verteilung erzeugt dann Masse
+  // und damit Energie (sichtbar als große Wasserbilanz-Abweichung).
+  distributeNode(downstream, Math.max(0, pumpPressure - R_series * Q_total * Q_total), s, mainCap);
 
   // ── Entkoppelter Erzeuger-/Primärkreis (4-Anschluss-Puffer) ──────────────
   // Der Primärkreis wird von der Erzeugerpumpe getrieben; sein Volumenstrom ist

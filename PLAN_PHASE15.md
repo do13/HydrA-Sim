@@ -350,3 +350,42 @@ rail?: PipeRail;   // optionaler Override; Standard ist ABGELEITET (nicht persis
 * **Performance**: Ketten werden einmal pro Solve ermittelt, nicht pro Zeitschritt-Unterschritt.
 * **Stufe 3 (später, optional)**: 2-Anschluss im Vorlauf, hydraulische Weiche mit Δp,
   Mischpunkte, ggf. echter Kreis-Solver für Mehrfach-Erzeuger.
+
+---
+
+## 10. Nachtrag (2026-09-20): Fehler in der Druckverteilung – Massenbilanz
+
+**Symptom** (gemeldet anhand `examples/hydra tool.json` mit kVs 0,4 vs.
+`examples/hydra_kvs_hoch.json` mit kVs 2,5 – identische Netze, nur kVs getauscht):
+Die abgegebene Heizenergie war in beiden Fällen fast gleich (~25,5/27,3 kWh), aber
+die Wasserbilanz wies −52 % bzw. −137 % der Erzeugerwärme als „Berechnungsfehler" aus.
+
+**Ursache**: In `solveHydraulics()` wurde der Kunden-Baum mit
+`pumpPressure − dpMain` versorgt – also nur um den Verlust der **Hauptleitung**
+entlastet. Die in Reihe liegende **Rücklaufkette** (`chainR(topology.rlChainEdgeIds)`,
+hier Reihenpuffer → Erzeuger) steckte zwar in `R_system`, wurde aber vor der
+Parallelverteilung **nicht** abgezogen. Folge am ersten Verteiler:
+
+* Zufluss 1,0002 m³/h (aus `R_system`), Summe der Abflüsse 2,8767 m³/h.
+* Da die Heizkörper-Wärme aus ihren Volumenströmen folgt
+  ($Q = \dot m c_p (T_{VL} - T_{RL})$), wurde Wärme erzeugt, die der Erzeuger nie
+  geliefert hat. Der Fehler wächst mit dem Verhältnis von RL-Kettenwiderstand zu
+  Zweigwiderstand – deshalb reagierte er stark auf die kVs-Werte.
+
+**Fix**: Vor der Verteilung werden **alle** Reihenanteile abgezogen:
+
+```ts
+const R_series = R_main
+  + chainR(topology.vlUpstreamEdgeIds)
+  + chainR(topology.rlChainEdgeIds);
+const R_system = R_series + nodeR(downstream);
+...
+distributeNode(downstream, Math.max(0, pumpPressure - R_series * Q_total * Q_total), s, mainCap);
+```
+
+Damit gilt exakt $\sum \dot m_{Zweige} = \sqrt{\Delta p_{Baum}/R_{Baum}} = Q_{total}$.
+
+**Wirkung** (beide Beispiele): Summe der Heizkörperströme = Kreisstrom (Fehler 1e-6),
+Wasserbilanz-Residual **0,3 %** statt −52 % / −137 %, Heizkörperwärme ≈ 98 % der
+Erzeugerwärme; Altnetze ohne RL-Kette bleiben zahlenmäßig unverändert (Regression
+`legacy-baseline` unverändert). Abgesichert durch `src/__tests__/massBalance.test.ts`.
