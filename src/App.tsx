@@ -205,12 +205,23 @@ function FlowApp() {
     setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp, generatorFlow }));
   }, [nodes, edges, globalParams.designSupplyTemp]);
 
-  // Auto-solve hydraulics 400 ms after any network change
+  // Auto-Solve nur bei **relevanten** Netzänderungen anstoßen.
+  // Eine reine Auswahländerung soll keinen Abgleich auslösen: sonst rendert die
+  // Applikation nach jedem Klick unnötig neu (und Klicks können verloren gehen).
+  const solveSignature = useMemo(() => JSON.stringify({
+    n: nodes.map(n => ({ id: n.id, t: n.type, d: n.data, p: [n.position.x, n.position.y] })),
+    e: edges.map(e => ({ id: e.id, s: e.source, sh: e.sourceHandle, t: e.target, th: e.targetHandle, d: e.data })),
+    dst: globalParams.designSupplyTemp,
+  }), [nodes, edges, globalParams.designSupplyTemp]);
+
+  const solveRef = useRef(handleSolveHydraulics);
+  useEffect(() => { solveRef.current = handleSolveHydraulics; }, [handleSolveHydraulics]);
+
   useEffect(() => {
     if (solveTimerRef.current) clearTimeout(solveTimerRef.current);
-    solveTimerRef.current = setTimeout(handleSolveHydraulics, 400);
+    solveTimerRef.current = setTimeout(() => solveRef.current(), 400);
     return () => { if (solveTimerRef.current) clearTimeout(solveTimerRef.current); };
-  }, [handleSolveHydraulics]);
+  }, [solveSignature]);
 
   const handleImport = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -232,6 +243,37 @@ function FlowApp() {
   }, [applyNetwork]);
 
   const { screenToFlowPosition } = useReactFlow();
+
+  /**
+   * Auswahl bereits beim **Drücken** setzen.
+   *
+   * React Flow wählt einen Knoten bei `nodeDragThreshold > 0` über das
+   * `click`-Ereignis aus. Geht dieses verloren – etwa wenn während des Drückens
+   * neu gerendert wird und Maus-Down/-Up nicht auf demselben Element landen –
+   * bleibt der zuvor gewählte Knoten markiert. Deshalb setzen wir die Auswahl
+   * zusätzlich selbst, unabhängig davon, ob ein `click` entsteht.
+   */
+  const handleSelectOnPointerDown = useCallback((e: React.PointerEvent) => {
+    if (e.button !== 0) return;                        // nur linke Maustaste
+    if (e.shiftKey || e.ctrlKey || e.metaKey) return;  // Mehrfachauswahl → React Flow
+    const el = e.target as HTMLElement | null;
+    if (!el || typeof el.closest !== 'function') return;
+    // Bedienelemente im Knoten (Schalter, Eingaben, Anschlüsse) nicht übersteuern
+    if (el.closest('input, textarea, select, button, .nodrag, .react-flow__handle')) return;
+
+    const nodeId = (el.closest('.react-flow__node') as HTMLElement | null)?.getAttribute('data-id') ?? null;
+    const edgeId = (el.closest('.react-flow__edge') as HTMLElement | null)?.getAttribute('data-id') ?? null;
+    if (!nodeId && !edgeId) return;                    // Pane/Viewport: React Flow übernimmt
+
+    setNodes(ns => {
+      const next = ns.map(n => (n.selected === (n.id === nodeId) ? n : ({ ...n, selected: n.id === nodeId } as HydraNode)));
+      return next.some((n, i) => n !== ns[i]) ? next : ns;
+    });
+    setEdges(es => {
+      const next = es.map(x => (x.selected === (x.id === edgeId) ? x : ({ ...x, selected: x.id === edgeId } as PipeEdgeData)));
+      return next.some((x, i) => x !== es[i]) ? next : es;
+    });
+  }, [setNodes, setEdges]);
 
   const selectedNode = (nodes.find(n => n.selected) as HydraNode) ?? null;
   const selectedEdge = (edges.find(e => e.selected) as PipeEdgeData) ?? null;
@@ -575,7 +617,7 @@ function FlowApp() {
             onGenerateShareLink={handleGenerateShareLink}
           />
 
-          <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop}>
+          <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop} onPointerDownCapture={handleSelectOnPointerDown}>
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -585,6 +627,7 @@ function FlowApp() {
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
               connectionMode={ConnectionMode.Loose}
+              zoomOnDoubleClick={false}
               fitView
               fitViewOptions={{ padding: 0.2 }}
               deleteKeyCode={['Backspace', 'Delete']}

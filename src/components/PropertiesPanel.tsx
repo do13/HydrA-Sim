@@ -1,3 +1,4 @@
+import { memo, startTransition, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer,
   ComposedChart,
@@ -200,7 +201,14 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
  * Simple pump characteristic curve diagram.
  * Shows the operating range: head vs. flow, with power limit constraint.
  */
-function PumpCurveDiagram({ maxHead, maxPower }: { maxHead: number; maxPower: number }) {
+/**
+ * Pumpenkennlinie.
+ *
+ * `memo`, damit das Diagramm nicht bei jedem App-Render (Auswahl, Ziehen,
+ * Zeitleisten-Schieben) neu gezeichnet wird – nur wenn sich die Kennwerte
+ * ändern. Recharts-Animationen sind abgeschaltet (siehe unten).
+ */
+const PumpCurveDiagram = memo(function PumpCurveDiagram({ maxHead, maxPower }: { maxHead: number; maxPower: number }) {
   const p_max_Pa = maxHead * 10000;
   const Q_rated_m3s = maxPower / p_max_Pa;
   const Q_rated_m3h = Q_rated_m3s * 3600;
@@ -252,6 +260,7 @@ function PumpCurveDiagram({ maxHead, maxPower }: { maxHead: number; maxPower: nu
             dot={false}
             strokeWidth={2}
             name="Effektive Förderhöhe"
+            isAnimationActive={false}
           />
           <ReferenceLine
             x={Q_rated_m3h}
@@ -268,7 +277,105 @@ function PumpCurveDiagram({ maxHead, maxPower }: { maxHead: number; maxPower: nu
       </div>
     </div>
   );
+});
+
+/**
+ * Montiert ein teures Diagramm erst **nach** dem ersten Paint und mit niedriger
+ * Priorität (`startTransition`). Wird das Panel für einen anderen Knoten neu
+ * aufgebaut (z. B. Rohr → Heizkörper), läuft der erste Chart-Render sonst im
+ * dringenden Renderdurchlauf und verzögert genau die sichtbare Knotenauswahl.
+ * Der Platzhalter hält die Höhe stabil, damit das Panel nicht springt.
+ */
+function DeferredChartMount({ height, children }: { height: number; children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => startTransition(() => setReady(true)));
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return ready ? <>{children}</> : <div style={{ height }} aria-hidden />;
 }
+
+/** Ein Punkt der EN-442-Kennlinie (Q und T_RL über dem Volumenstrom). */
+interface CurvePoint {
+  flow: number;
+  Q: number;
+  T_RL: number;
+}
+
+/**
+ * EN-442-Kennlinie eines Heizkörpers.
+ *
+ * Bewusst `memo`: dieser Plot ist der teuerste Teil des Panels. Er soll nur neu
+ * gezeichnet werden, wenn sich die Kurvenparameter wirklich ändern – nicht bei
+ * jeder Auswahl-/Ziehbewegung im Netzwerk.
+ *
+ * Recharts würde die Linien standardmäßig über ~1,5 s animieren und dabei
+ * fortlaufend neu rendern. Das belegte den Main Thread genau in dem Moment, in
+ * dem der Anwender den nächsten Knoten anklickt – die Auswahl wirkte dadurch
+ * "verloren". Deshalb `isAnimationActive={false}`.
+ */const RadiatorCurveChart = memo(function RadiatorCurveChart({
+  curveData, qReq, flow, qCurrent, trlCurrent,
+}: {
+  curveData: CurvePoint[];
+  qReq: number;
+  flow: number | undefined;
+  qCurrent: number | undefined;
+  trlCurrent: number | undefined;
+}) {
+  return (
+    <ResponsiveContainer width="100%" height={140}>
+      <ComposedChart data={curveData} margin={{ top: 4, right: 40, left: -20, bottom: 4 }}>
+        <CartesianGrid strokeDasharray="2 2" stroke="#e5e7eb" />
+        <XAxis 
+          dataKey="flow" 
+          tick={{ fontSize: 10, fill: '#6b7280' }} 
+          axisLine={{ stroke: '#d1d5db' }}
+          label={{ value: 'Volumenstrom (m³/h)', position: 'insideBottom', offset: -2, fontSize: 9 }} 
+        />
+        <YAxis 
+          yAxisId="left" 
+          tick={{ fontSize: 10, fill: '#6366f1' }} 
+          axisLine={{ stroke: '#6366f1' }}
+          label={{ value: 'Q (W)', angle: -90, position: 'insideLeft', fontSize: 9, fill: '#6366f1' }} 
+        />
+        <YAxis 
+          yAxisId="right" 
+          orientation="right" 
+          tick={{ fontSize: 10, fill: '#f97316' }} 
+          axisLine={{ stroke: '#f97316' }}
+          label={{ value: 'T_RL (°C)', angle: 90, position: 'insideRight', fontSize: 9, fill: '#f97316' }} 
+        />
+        <Tooltip
+          formatter={(v, name) => {
+            if (name === 'Q') return [`${v ?? 0} W`, 'Wärmeleistung'];
+            if (name === 'T_RL') return [`${v ?? 0} °C`, 'Rücklauf'];
+            return [v, name];
+          }}
+          labelFormatter={v => `Flow: ${v} m³/h`}
+          contentStyle={{ fontSize: 11 }}
+        />
+        <Line yAxisId="left" type="monotone" dataKey="Q" stroke="#6366f1" strokeWidth={2} dot={false} isAnimationActive={false} />
+        <Line yAxisId="right" type="monotone" dataKey="T_RL" stroke="#f97316" strokeWidth={2} dot={false} isAnimationActive={false} />
+        {qReq > 0 && (
+          <ReferenceLine yAxisId="left" y={qReq} stroke="#f59e0b" strokeDasharray="4 2"
+            label={{ value: `Q_req ${qReq.toFixed(0)} W`, position: 'insideTopRight', fontSize: 9, fill: '#f59e0b' }} />
+        )}
+        {flow !== undefined && (
+          <ReferenceLine x={flow} stroke="#6b7280" strokeDasharray="4 4" strokeWidth={2}
+            label={{ value: `${flow.toFixed(3)} m³/h`, position: 'top', fontSize: 10, fill: '#1f2937', fontWeight: 'bold' }} />
+        )}
+        {qCurrent !== undefined && (
+          <ReferenceLine yAxisId="left" y={Math.round(qCurrent)} stroke="#6366f1" strokeDasharray="4 2" strokeWidth={1.5}
+            label={{ value: `${qCurrent.toFixed(0)} W`, position: 'insideBottomRight', fontSize: 9, fill: '#6366f1' }} />
+        )}
+        {trlCurrent !== undefined && (
+          <ReferenceLine yAxisId="right" y={Math.round(trlCurrent * 10) / 10} stroke="#f97316" strokeDasharray="4 2" strokeWidth={1.5}
+            label={{ value: `${trlCurrent.toFixed(1)} °C`, position: 'insideRight', fontSize: 9, fill: '#f97316' }} />
+        )}
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+});
 
 function RadiatorPanel({
   nodeId, data, onUpdate, supplyTemp, outsideTemp, globalParams,
@@ -294,25 +401,42 @@ function RadiatorPanel({
   const T_VL = supplyTemp;
   const Q_req = data.roomHeatLoss * Math.max(0, data.targetTemp - outsideTemp);
 
-  const steps = 40;
-  const curveData = T_VL > T_room + 2 ? Array.from({ length: steps + 1 }, (_, i) => {
-    const flow = 0.01 + (0.5 * i) / steps; // 0.01 to 0.5 m³/h
-    const result = computeRadiatorHeat(flow, T_VL, T_room, data.nominalPower);
-    return {
-      flow: Math.round(flow * 100) / 100,
-      Q: Math.round(result.heatW),
-      T_RL: Math.round(result.returnTemp * 10) / 10,
-    };
-  }) : [];
+  // Kurvenparameter laufen über `useDeferredValue`: React zeichnet zuerst die
+  // (billige) Knotenauswahl und die Eingabefelder, das teure Diagramm zieht
+  // unterbrechbar nach. Ohne diese Trennung blockierte der Recharts-Render
+  // (41 Punkte × Bisection + SVG-Aufbau) genau die Rückmeldung auf den Klick.
+  const curveInputs = useMemo(
+    () => ({ T_VL, T_room, nominalPower: data.nominalPower }),
+    [T_VL, T_room, data.nominalPower]
+  );
+  const curveIn = useDeferredValue(curveInputs);
 
-  // Calculate operating point consistently from the curve for current flow
-  let Q_current: number | undefined;
-  let T_RL_current: number | undefined;
-  if (flowM3h_current !== undefined && curveData.length > 0) {
-    const result = computeRadiatorHeat(flowM3h_current, T_VL, T_room, data.nominalPower);
-    Q_current = Math.round(result.heatW);
-    T_RL_current = Math.round(result.returnTemp * 10) / 10;
-  }
+  // Q(flow) und T_RL(flow), berechnet aus den aufgeschobenen Kurvenparametern.
+  const { curveData, Q_current, T_RL_current } = useMemo(() => {
+    const { T_VL: tvl, T_room: troom, nominalPower } = curveIn;
+    if (!(tvl > troom + 2)) {
+      return { curveData: [] as CurvePoint[], Q_current: undefined as number | undefined, T_RL_current: undefined as number | undefined };
+    }
+    const steps = 40;
+    const curveData: CurvePoint[] = Array.from({ length: steps + 1 }, (_, i) => {
+      const flow = 0.01 + (0.5 * i) / steps; // 0.01 to 0.5 m³/h
+      const result = computeRadiatorHeat(flow, tvl, troom, nominalPower);
+      return {
+        flow: Math.round(flow * 100) / 100,
+        Q: Math.round(result.heatW),
+        T_RL: Math.round(result.returnTemp * 10) / 10,
+      };
+    });
+    // Betriebspunkt konsistent aus derselben Temperaturbasis
+    let Q_current: number | undefined;
+    let T_RL_current: number | undefined;
+    if (flowM3h_current !== undefined) {
+      const result = computeRadiatorHeat(flowM3h_current, tvl, troom, nominalPower);
+      Q_current = Math.round(result.heatW);
+      T_RL_current = Math.round(result.returnTemp * 10) / 10;
+    }
+    return { curveData, Q_current, T_RL_current };
+  }, [curveIn, flowM3h_current]);
 
   return (
     <>
@@ -383,58 +507,16 @@ function RadiatorPanel({
       )}
       {curveData.length > 0 && (
         <Section title="Kennlinie (EN 442)">
-          <p className="text-xs text-gray-400 -mt-1 mb-1">Q & T_RL über Volumenstrom bei T_VL={T_VL.toFixed(0)} °C, T_Raum={T_room.toFixed(1)} °C</p>
-          <ResponsiveContainer width="100%" height={140}>
-            <ComposedChart data={curveData} margin={{ top: 4, right: 40, left: -20, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="2 2" stroke="#e5e7eb" />
-              <XAxis 
-                dataKey="flow" 
-                tick={{ fontSize: 10, fill: '#6b7280' }} 
-                axisLine={{ stroke: '#d1d5db' }}
-                label={{ value: 'Volumenstrom (m³/h)', position: 'insideBottom', offset: -2, fontSize: 9 }} 
-              />
-              <YAxis 
-                yAxisId="left" 
-                tick={{ fontSize: 10, fill: '#6366f1' }} 
-                axisLine={{ stroke: '#6366f1' }}
-                label={{ value: 'Q (W)', angle: -90, position: 'insideLeft', fontSize: 9, fill: '#6366f1' }} 
-              />
-              <YAxis 
-                yAxisId="right" 
-                orientation="right" 
-                tick={{ fontSize: 10, fill: '#f97316' }} 
-                axisLine={{ stroke: '#f97316' }}
-                label={{ value: 'T_RL (°C)', angle: 90, position: 'insideRight', fontSize: 9, fill: '#f97316' }} 
-              />
-              <Tooltip
-                formatter={(v, name) => {
-                  if (name === 'Q') return [`${v ?? 0} W`, 'Wärmeleistung'];
-                  if (name === 'T_RL') return [`${v ?? 0} °C`, 'Rücklauf'];
-                  return [v, name];
-                }}
-                labelFormatter={v => `Flow: ${v} m³/h`}
-                contentStyle={{ fontSize: 11 }}
-              />
-              <Line yAxisId="left" type="monotone" dataKey="Q" stroke="#6366f1" strokeWidth={2} dot={false} />
-              <Line yAxisId="right" type="monotone" dataKey="T_RL" stroke="#f97316" strokeWidth={2} dot={false} />
-              {Q_req > 0 && (
-                <ReferenceLine yAxisId="left" y={Q_req} stroke="#f59e0b" strokeDasharray="4 2"
-                  label={{ value: `Q_req ${Q_req.toFixed(0)} W`, position: 'insideTopRight', fontSize: 9, fill: '#f59e0b' }} />
-              )}
-              {flowM3h_current !== undefined && (
-                <ReferenceLine x={flowM3h_current} stroke="#6b7280" strokeDasharray="4 4" strokeWidth={2}
-                  label={{ value: `${flowM3h_current.toFixed(3)} m³/h`, position: 'top', fontSize: 10, fill: '#1f2937', fontWeight: 'bold' }} />
-              )}
-              {Q_current !== undefined && (
-                <ReferenceLine yAxisId="left" y={Math.round(Q_current)} stroke="#6366f1" strokeDasharray="4 2" strokeWidth={1.5}
-                  label={{ value: `${Q_current.toFixed(0)} W`, position: 'insideBottomRight', fontSize: 9, fill: '#6366f1' }} />
-              )}
-              {T_RL_current !== undefined && (
-                <ReferenceLine yAxisId="right" y={Math.round(T_RL_current * 10) / 10} stroke="#f97316" strokeDasharray="4 2" strokeWidth={1.5}
-                  label={{ value: `${T_RL_current.toFixed(1)} °C`, position: 'insideRight', fontSize: 9, fill: '#f97316' }} />
-              )}
-            </ComposedChart>
-          </ResponsiveContainer>
+          <p className="text-xs text-gray-400 -mt-1 mb-1">Q & T_RL über Volumenstrom bei T_VL={curveIn.T_VL.toFixed(0)} °C, T_Raum={curveIn.T_room.toFixed(1)} °C</p>
+          <DeferredChartMount height={140}>
+            <RadiatorCurveChart
+              curveData={curveData}
+              qReq={Q_req}
+              flow={flowM3h_current}
+              qCurrent={Q_current}
+              trlCurrent={T_RL_current}
+            />
+          </DeferredChartMount>
           {flowM3h_current !== undefined && Q_current !== undefined && T_RL_current !== undefined && (
             <p className="text-xs text-center text-gray-500 -mt-1">
               Betriebspunkt: Flow={flowM3h_current.toFixed(3)} m³/h · Q={Q_current.toFixed(0)} W · T_RL={T_RL_current.toFixed(1)} °C
