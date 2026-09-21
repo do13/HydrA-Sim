@@ -21,7 +21,19 @@ export interface RadiatorEnergyRow {
   theoreticalWh: number;  // steady-state demand: roomHeatLoss × (targetTemp − outsideTemp) × hours
   overheatingWh: number;  // delivered − theoretical (positive = overheated)
   overheatingPct: number;
+  /** Sollwert des Raums [°C]. */
+  targetTempC: number;
+  /**
+   * Simulationszeit, zu der die Raumtemperatur **erstmals** den Sollwert
+   * innerhalb der Toleranz erreicht [min]; `null` = nie erreicht.
+   */
+  targetReachedMin: number | null;
+  /** Abweichung zur Zieltemperatur am Simulationsende [K] (positiv = zu warm). */
+  endDeviationK: number;
 }
+
+/** Toleranzband um die Zieltemperatur, in dem der Raum als „erreicht“ gilt [K]. */
+export const TARGET_TOLERANCE_K = 0.5;
 
 export interface GeneratorEnergyRow {
   label: string;
@@ -66,6 +78,19 @@ export function computeEnergyReport(
     const delivered = deliveredByRad.get(n.id) ?? 0;
     const theoretical = d.roomHeatLoss * Math.max(0, d.targetTemp - outsideTemp) * simDurationH;
     const overheating = delivered - theoretical;
+
+    // Wann erreicht der Raum erstmals den Sollwert (innerhalb der Toleranz)?
+    let targetReachedMin: number | null = null;
+    let endTemp = (d.roomStartTemp ?? 20);
+    for (const p of result) {
+      const rad = p.radiators.find(r => r.nodeId === n.id);
+      if (!rad) continue;
+      endTemp = rad.roomTemp;
+      if (targetReachedMin === null && Math.abs(rad.roomTemp - d.targetTemp) <= TARGET_TOLERANCE_K) {
+        targetReachedMin = p.time / 60;
+      }
+    }
+
     return {
       nodeId: n.id,
       label: d.label,
@@ -73,6 +98,9 @@ export function computeEnergyReport(
       theoreticalWh: theoretical,
       overheatingWh: overheating,
       overheatingPct: theoretical > 0.1 ? (overheating / theoretical) * 100 : 0,
+      targetTempC: d.targetTemp,
+      targetReachedMin,
+      endDeviationK: endTemp - d.targetTemp,
     };
   });
 
@@ -162,6 +190,7 @@ export function exportEnergyReportCSV(report: EnergyReport): void {
     'Typ', 'Bezeichnung',
     'Gelieferte Energie (kWh)', 'Theoretischer Bedarf (kWh)',
     'Überheizung (kWh)', 'Überheizung (%)',
+    'Zieltemperatur erreicht (min)', 'Abweichung Ende (K)',
     'Arbeitszahl (SPF)', 'Mittlere VL-Temperatur (°C)',
   ];
 
@@ -169,6 +198,8 @@ export function exportEnergyReportCSV(report: EnergyReport): void {
     'Heizkörper', r.label,
     fmt(r.deliveredWh), fmt(r.theoreticalWh),
     fmt(r.overheatingWh), fmtN(r.overheatingPct),
+    r.targetReachedMin != null ? r.targetReachedMin.toFixed(1) : 'nie',
+    (r.endDeviationK >= 0 ? '+' : '') + r.endDeviationK.toFixed(2),
     '', '',
   ]);
 
@@ -178,17 +209,18 @@ export function exportEnergyReportCSV(report: EnergyReport): void {
       'Wärmeerzeuger', g.label,
       fmt(g.generatedWh), '',
       '', '',
+      '', '',
       g.spf != null ? g.spf.toFixed(2) : '',
       fmtN(g.avgSupplyTempC),
     ]);
   }
 
   if (report.bufferLossWh != null) {
-    rows.push(['Pufferspeicher', 'Wärmeverlust (Isolation)', fmt(report.bufferLossWh), '', '', '', '', '']);
+    rows.push(['Pufferspeicher', 'Wärmeverlust (Isolation)', fmt(report.bufferLossWh), '', '', '', '', '', '', '']);
   }
   if (report.bufferEnergyDeltaWh != null) {
     const delta = report.bufferEnergyDeltaWh;
-    rows.push(['Pufferspeicher', `Energiedifferenz Start→Ende (${delta >= 0 ? '+' : ''}${fmt(delta)} kWh)`, fmt(Math.abs(delta)), '', '', '', '', '']);
+    rows.push(['Pufferspeicher', `Energiedifferenz Start→Ende (${delta >= 0 ? '+' : ''}${fmt(delta)} kWh)`, fmt(Math.abs(delta)), '', '', '', '', '', '', '']);
   }
 
   const csv = [headers.join(','), ...rows.map(r => r.map(v => `"${v}"`).join(','))].join('\n');
@@ -384,7 +416,7 @@ export function EnergyReport({ result, nodes, globalParams, balance }: Props) {
         </p>
 
         {/* Radiator table */}
-        <table className="w-full text-xs border-collapse mb-4">
+        <table className="w-full text-xs border-collapse mb-1">
           <thead>
             <tr className="bg-gray-50 text-gray-500 text-left">
               <th className="border border-gray-200 px-2 py-1">Heizkörper</th>
@@ -392,22 +424,39 @@ export function EnergyReport({ result, nodes, globalParams, balance }: Props) {
               <th className="border border-gray-200 px-2 py-1 text-right">Bedarf* (kWh)</th>
               <th className="border border-gray-200 px-2 py-1 text-right">Überheizung (kWh)</th>
               <th className="border border-gray-200 px-2 py-1 text-right">Überheizung (%)</th>
+              <th className="border border-gray-200 px-2 py-1 text-right"
+                title={`Zeit, bis die Raumtemperatur erstmals den Sollwert ±${TARGET_TOLERANCE_K} K erreicht`}>
+                Ziel ±{TARGET_TOLERANCE_K} K in (min)
+              </th>
+              <th className="border border-gray-200 px-2 py-1 text-right">Abw. Ende (K)</th>
             </tr>
           </thead>
           <tbody>
-            {report.radiators.map(r => (
-              <tr key={r.nodeId} className="hover:bg-gray-50">
-                <td className="border border-gray-200 px-2 py-1 font-medium">{r.label}</td>
-                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">{kWh(r.deliveredWh)}</td>
-                <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">{kWh(r.theoreticalWh)}</td>
-                <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${r.overheatingWh > 0 ? 'text-amber-600' : 'text-green-600'}`}>
-                  {r.overheatingWh >= 0 ? '+' : ''}{kWh(r.overheatingWh)}
-                </td>
-                <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${r.overheatingPct > 5 ? 'text-amber-600' : 'text-gray-700'}`}>
-                  {r.overheatingWh >= 0 ? '+' : ''}{r.overheatingPct.toFixed(1)} %
-                </td>
-              </tr>
-            ))}
+            {report.radiators.map(r => {
+              const reached = r.targetReachedMin != null;
+              return (
+                <tr key={r.nodeId} className="hover:bg-gray-50">
+                  <td className="border border-gray-200 px-2 py-1 font-medium">
+                    {r.label}
+                    <span className="text-gray-400"> · Soll {r.targetTempC} °C</span>
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums">{kWh(r.deliveredWh)}</td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">{kWh(r.theoreticalWh)}</td>
+                  <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${r.overheatingWh > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                    {r.overheatingWh >= 0 ? '+' : ''}{kWh(r.overheatingWh)}
+                  </td>
+                  <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${r.overheatingPct > 5 ? 'text-amber-600' : 'text-gray-700'}`}>
+                    {r.overheatingWh >= 0 ? '+' : ''}{r.overheatingPct.toFixed(1)} %
+                  </td>
+                  <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${reached ? 'text-green-700' : 'text-amber-600'}`}>
+                    {reached ? r.targetReachedMin!.toFixed(1) : 'nie erreicht'}
+                  </td>
+                  <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${Math.abs(r.endDeviationK) <= TARGET_TOLERANCE_K ? 'text-green-700' : 'text-amber-600'}`}>
+                    {r.endDeviationK >= 0 ? '+' : ''}{r.endDeviationK.toFixed(2)}
+                  </td>
+                </tr>
+              );
+            })}
             {/* Total row */}
             <tr className="bg-gray-50 font-semibold">
               <td className="border border-gray-200 px-2 py-1">Gesamt</td>
@@ -419,11 +468,19 @@ export function EnergyReport({ result, nodes, globalParams, balance }: Props) {
               <td className={`border border-gray-200 px-2 py-1 text-right tabular-nums ${(totalOverheating / Math.max(0.1, totalTheoretical)) * 100 > 5 ? 'text-amber-600' : 'text-gray-700'}`}>
                 {totalOverheating >= 0 ? '+' : ''}{totalTheoretical > 0.1 ? ((totalOverheating / totalTheoretical) * 100).toFixed(1) : '0.0'} %
               </td>
+              <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                {report.radiators.filter(r => r.targetReachedMin != null).length}/{report.radiators.length} erreicht
+              </td>
+              <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                max ±{Math.max(...report.radiators.map(r => Math.abs(r.endDeviationK)), 0).toFixed(2)} K
+              </td>
             </tr>
           </tbody>
         </table>
         <p className="text-xs text-gray-400 mb-4">
-          * Bedarf = Wärmeverlust × (Zieltemperatur − Außentemperatur) × Simulationsdauer (Auslegungswert, nicht Ist-Bedarf)
+          * Bedarf = Wärmeverlust × (Zieltemperatur − Außentemperatur) × Simulationsdauer (Auslegungswert, nicht Ist-Bedarf).
+          {' '}„Ziel ±{TARGET_TOLERANCE_K} K in (min)“ = Simulationszeit, zu der die Raumtemperatur den Sollwert erstmals
+          erreicht; „Abw. Ende (K)“ = Abweichung zur Zieltemperatur am Simulationsende.
         </p>
 
         {/* Generator / heat pump */}
