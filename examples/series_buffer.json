@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "name": "Reihenpuffer",
   "nodes": [
     {
       "id": "gen-1",

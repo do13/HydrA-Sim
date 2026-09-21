@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "name": "Gebäude 1",
   "nodes": [
     {
       "id": "pump-0",

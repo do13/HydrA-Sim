@@ -33,6 +33,8 @@ import { runSimulation, type SimulationResult, type EnergyBalance } from './engi
 import { computeRadiatorHeat } from './engine/thermodynamics';
 import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash, migrateNetwork } from './utils/export';
+import type { NetworkExport } from './utils/export';
+import { exampleProjects } from './utils/examples';
 import { formatPressure } from './utils/units';
 
 import {
@@ -144,31 +146,43 @@ function FlowApp() {
     return Number.isFinite(saved) && saved > 150 ? saved : 424;
   });
   const [chartsExpanded, setChartsExpanded] = useState(false);
+  // Projektname: Titelleiste + Projektdatei
+  const [projectName, setProjectName] = useState('Unbenanntes Projekt');
+  useEffect(() => {
+    document.title = projectName.trim() ? `${projectName} – HydrA-Sim` : 'HydrA-Sim';
+  }, [projectName]);
   useEffect(() => { localStorage.setItem('hydra.chartHeight', String(chartHeight)); }, [chartHeight]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /**
+   * Netzwerk in den Editor übernehmen (JSON-Import, Beispielprojekt, Share-Link).
+   * Migriert Altnetze, übernimmt den Projektnamen und verwirft alte Ergebnisse.
+   */
+  const applyNetwork = useCallback((net: NetworkExport) => {
+    const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
+    setNodes(migrated.nodes);
+    setEdges(migrated.edges);
+    if (net.globalParams) setGlobalParams(prev => ({
+      ...prev,
+      ...net.globalParams,
+      designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
+      kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
+      kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
+      kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
+      externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
+    }));
+    if (net.name?.trim()) setProjectName(net.name.trim());
+    // Ergebnisse gehören zum vorherigen Netz
+    setSimResult(null); setSimBalance(null); setSimTruncated(false); setSelectedTimeIdx(null);
+  }, [setNodes, setEdges, setGlobalParams]);
 
   // Load state from URL hash on mount
   useEffect(() => {
     const encodedState = getStateFromUrlHash();
     if (!encodedState) return;
-
-    decodeStateFromUrl(encodedState).then(net => {
-      if (!net) return;
-      const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
-      setNodes(migrated.nodes);
-      setEdges(migrated.edges);
-      if (net.globalParams) setGlobalParams(prev => ({
-        ...prev,
-        ...net.globalParams,
-        designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
-        kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
-        kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
-        kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
-        externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
-      }));
-    });
-  }, []);
+    decodeStateFromUrl(encodedState).then(net => { if (net) applyNetwork(net); });
+  }, [applyNetwork]);
 
   const handleSolveHydraulics = useCallback(() => {
     const radiatorTemps = new Map(
@@ -205,22 +219,17 @@ function FlowApp() {
     reader.onload = ev => {
       const net = parseNetworkJSON(ev.target?.result as string);
       if (!net) { alert('Ungültige Netzwerk-Datei'); return; }
-      const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
-      setNodes(migrated.nodes);
-      setEdges(migrated.edges);
-      if (net.globalParams) setGlobalParams(prev => ({
-          ...prev,
-          ...net.globalParams,
-          designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
-          kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
-          kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
-          kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
-          externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
-        }));
+      applyNetwork(net);
     };
     reader.readAsText(file);
     e.target.value = ''; // allow re-importing same file
-  }, [setNodes, setEdges]);
+  }, [applyNetwork]);
+
+  /** Beispielprojekt aus dem Ordner `examples/` laden (Build-Zeit-Liste). */
+  const handleLoadExample = useCallback((file: string) => {
+    const example = exampleProjects.find(e => e.file === file);
+    if (example) applyNetwork(example.net);
+  }, [applyNetwork]);
 
   const { screenToFlowPosition } = useReactFlow();
 
@@ -386,7 +395,7 @@ function FlowApp() {
   }, [nodes, edges, globalParams]);
 
   const handleGenerateShareLink = useCallback(async () => {
-    const payload = { version: 1 as const, nodes, edges, globalParams };
+    const payload: NetworkExport = { version: 1 as const, name: projectName, nodes, edges, globalParams };
     try {
       const encoded = await encodeStateToUrl(payload);
       const shareLink = getShareLink(encoded);
@@ -397,7 +406,7 @@ function FlowApp() {
       console.error('Fehler beim Generieren des Share-Links:', err);
       alert('Fehler beim Generieren des Share-Links');
     }
-  }, [nodes, edges, globalParams]);
+  }, [nodes, edges, globalParams, projectName]);
 
   // Topologie (Rollen der Leitungen, Ketten, Warnungen) – Basis für die
   // Darstellung von Vor-/Rücklauf und für Verdrahtungswarnungen.
@@ -466,10 +475,16 @@ function FlowApp() {
         <div className="h-screen flex flex-col overflow-hidden bg-gray-100">
         {/* Header */}
         <header className="h-12 bg-blue-700 text-white flex items-center px-4 gap-3 shrink-0 shadow-md z-10">
-          <span className="font-bold text-lg tracking-wide">HydrA-Sim</span>
-          <span className="text-blue-300 text-xs hidden sm:block">
-            Hydraulischer Abgleich – Simulation
-          </span>
+          <span className="font-bold text-lg tracking-wide shrink-0">HydrA-Sim</span>
+          <input
+            value={projectName}
+            onChange={e => setProjectName(e.target.value)}
+            onBlur={() => { if (!projectName.trim()) setProjectName('Unbenanntes Projekt'); }}
+            aria-label="Projektname"
+            title="Projektname – wird in der Titelleiste angezeigt und in der Projektdatei gespeichert"
+            className="w-64 max-w-[30vw] bg-blue-800/40 hover:bg-blue-800/70 focus:bg-blue-800 border border-transparent hover:border-blue-400 focus:border-blue-300 rounded px-2 py-1 text-sm font-semibold placeholder-blue-300 focus:outline-none"
+            placeholder="Projektname"
+          />
           <div className="ml-auto flex items-center gap-2">
             <button
               className="bg-indigo-500 hover:bg-indigo-400 text-white font-semibold px-3 py-1.5 rounded-lg text-sm transition-colors"
@@ -486,10 +501,21 @@ function FlowApp() {
               {simRunning ? '⏳ Berechne…' : '▶ Simulation'}
             </button>
             <div className="border-l border-blue-500 pl-2 flex items-center gap-1.5">
+              <select
+                value=""
+                onChange={e => { const f = e.target.value; if (f) handleLoadExample(f); }}
+                title="Beispielprojekt aus dem Ordner examples/ laden"
+                className="nodrag bg-blue-600 hover:bg-blue-500 text-white px-2 py-1.5 rounded-lg text-xs font-medium cursor-pointer max-w-[170px]"
+              >
+                <option value="">📂 Beispiel laden …</option>
+                {exampleProjects.map(ex => (
+                  <option key={ex.file} value={ex.file}>{ex.name}</option>
+                ))}
+              </select>
               <button
                 className="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
-                onClick={() => exportNetworkJSON(nodes, edges, globalParams)}
-                title="Netzwerk als JSON speichern"
+                onClick={() => exportNetworkJSON(nodes, edges, globalParams, projectName)}
+                title="Projekt als JSON speichern"
               >
                 ↓ JSON
               </button>

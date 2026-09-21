@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { ExternalHeatSource, ExternalHeatEntry } from '../types';
+import { NumberInput } from './NumberInput';
 
 interface ExternalHeatTableProps {
   sources: ExternalHeatSource[];
@@ -114,27 +115,23 @@ export function ExternalHeatTable({ sources, onUpdate }: ExternalHeatTableProps)
                   </div>
                   {source.entries.map((entry, idx) => (
                     <div key={idx} className="grid grid-cols-12 gap-0.5 items-center">
-                      <input
-                        type="number"
+                      <NumberInput
                         value={entry.startTime}
-                        onChange={e => updateEntry(source.id, idx, { ...entry, startTime: parseInt(e.target.value) || 0 })}
+                        onChange={v => updateEntry(source.id, idx, { ...entry, startTime: v })}
                         className="nodrag col-span-3 border border-gray-300 rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
-                        min="0"
+                        min={0} integer
                       />
-                      <input
-                        type="number"
+                      <NumberInput
                         value={entry.endTime}
-                        onChange={e => updateEntry(source.id, idx, { ...entry, endTime: parseInt(e.target.value) || 0 })}
+                        onChange={v => updateEntry(source.id, idx, { ...entry, endTime: v })}
                         className="nodrag col-span-3 border border-gray-300 rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
-                        min="0"
+                        min={0} integer
                       />
-                      <input
-                        type="number"
+                      <NumberInput
                         value={entry.powerW}
-                        onChange={e => updateEntry(source.id, idx, { ...entry, powerW: parseFloat(e.target.value) || 0 })}
+                        onChange={v => updateEntry(source.id, idx, { ...entry, powerW: v })}
                         className="nodrag col-span-4 border border-gray-300 rounded px-1 py-0.5 text-xs focus:outline-none focus:ring-1 focus:ring-blue-400"
-                        min="0"
-                        step="10"
+                        min={0} step={10}
                       />
                       <button
                         onClick={() => deleteEntry(source.id, idx)}

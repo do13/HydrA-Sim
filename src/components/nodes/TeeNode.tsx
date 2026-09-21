@@ -6,17 +6,26 @@ import { useHydraulics } from '../../context/HydraulicsContext';
 export function TeeNode({ id, selected, data }: NodeProps<TeeNodeT>) {
   const hydraulics = useHydraulics();
   const returnTemp = hydraulics?.nodeReturnTemps.get(id);
+  const description = (data as { description?: string }).description;
 
   return (
     <div
       className={`rounded-lg border-2 bg-gray-100 shadow-sm flex flex-col items-center justify-center transition-shadow ${
         selected ? 'border-gray-600 shadow-md' : 'border-gray-400'
       }`}
-      style={{ width: 62, minHeight: 56, paddingTop: 6, paddingBottom: 6 }}
-      title={data.label}
+      // Breite folgt der Beschriftung/Beschreibung (maxWidth = Umbruchgrenze);
+      // Zeilenumbrüche der Beschreibung werden dargestellt.
+      style={{ minWidth: 62, maxWidth: 260, width: 'max-content', minHeight: 56, paddingTop: 6, paddingBottom: 6 }}
+      title={description ? `${data.label}\n${description}` : data.label}
     >
-      <span className="font-bold text-xs text-gray-600 leading-none tracking-wide">{data.label.charAt(0)}</span>
-      <span className="text-gray-400 text-xs leading-none truncate max-w-full px-1">{data.label.substring(1).slice(0, 4)}</span>
+      <span className="font-bold text-xs text-gray-600 leading-none tracking-wide truncate max-w-full px-2">
+        {data.label}
+      </span>
+      {description && (
+        <span className="block w-full text-center text-[10px] text-gray-400 leading-tight whitespace-pre-line break-words px-2 mt-0.5">
+          {description}
+        </span>
+      )}
       {returnTemp !== undefined && (
         <span className="text-amber-600 text-xs leading-none mt-0.5">{returnTemp.toFixed(1)}°C</span>
       )}

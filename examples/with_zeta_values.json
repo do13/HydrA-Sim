@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "name": "Zeta-Werte",
   "nodes": [
     {
       "id": "source-0",

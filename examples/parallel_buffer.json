@@ -1,5 +1,6 @@
 {
   "version": 1,
+  "name": "Parallelpuffer",
   "nodes": [
     {
       "id": "gen-1",

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ExternalHeatModal } from './ExternalHeatModal';
 import type { GlobalParams, HydraNodeKind } from '../types';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
+import { NumberInput } from './NumberInput';
 
 const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: string }[] = [
   { kind: 'source',         label: 'Wärmequelle',     icon: '🔥', colorCls: 'bg-blue-50 border-blue-300 text-blue-700 hover:bg-blue-100' },
@@ -31,11 +32,8 @@ function NumField({
     <label className="block">
       <span className="text-xs text-gray-500">{label}</span>
       <div className="flex items-center gap-1 mt-0.5">
-        <input
-          type="number"
-          value={value}
-          min={min} max={max} step={step}
-          onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) onChange(v); }}
+        <NumberInput
+          value={value} onChange={onChange} min={min} max={max} step={step}
           className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
         />
         {unit && <span className="text-xs text-gray-400 shrink-0">{unit}</span>}

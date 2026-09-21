@@ -25,6 +25,7 @@ import { useTimeline } from '../context/SimTimelineContext';
 import { computeRadiatorHeat } from '../engine/thermodynamics';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
+import { NumberInput } from './NumberInput';
 
 interface Props {
   selectedNode: HydraNode | null;
@@ -56,11 +57,8 @@ function NumInput({
 }) {
   return (
     <div className="flex items-center gap-1">
-      <input
-        type="number"
-        value={value}
-        min={min} max={max} step={step}
-        onChange={e => { const v = parseFloat(e.target.value); if (!isNaN(v)) onChange(v); }}
+      <NumberInput
+        value={value} onChange={onChange} min={min} max={max} step={step}
         className="nodrag flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
       />
       {unit && <span className="text-xs text-gray-400 shrink-0">{unit}</span>}

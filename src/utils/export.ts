@@ -67,20 +67,37 @@ export function exportSimulationCSV(result: SimulationResult): void {
 
 export interface NetworkExport {
   version: 1;
+  /** Projektname – wird in der Titelleiste angezeigt und mitgespeichert. */
+  name?: string;
   nodes: HydraNode[];
   edges: PipeEdgeData[];
   globalParams: GlobalParams;
+}
+
+/**
+ * Dateiname (ohne Endung) aus dem Projektnamen ableiten.
+ * Ohne Namen wird das Datum verwendet.
+ */
+export function projectFileBase(name?: string): string {
+  const umlauts: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', Ä: 'ae', Ö: 'oe', Ü: 'ue' };
+  const slug = (name ?? '')
+    .replace(/[äöüßÄÖÜ]/g, m => umlauts[m] ?? m)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug ? `hydra-sim-${slug}` : `hydra-sim-netz-${new Date().toISOString().slice(0, 10)}`;
 }
 
 export function exportNetworkJSON(
   nodes: HydraNode[],
   edges: PipeEdgeData[],
   globalParams: GlobalParams,
+  name?: string,
 ): void {
-  const payload: NetworkExport = { version: 1, nodes, edges, globalParams };
+  const payload: NetworkExport = { version: 1, ...(name ? { name } : {}), nodes, edges, globalParams };
   triggerDownload(
     JSON.stringify(payload, null, 2),
-    `hydra-sim-netz-${new Date().toISOString().slice(0, 10)}.json`,
+    `${projectFileBase(name)}.json`,
     'application/json',
   );
 }
