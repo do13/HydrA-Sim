@@ -5,6 +5,7 @@ import {
   stepBuffer, generatorOutletTemp, generatorOnOffPower,
   getGeneratorSensorTemp, computeVariablePower, isLockoutActive,
   computePrimaryFlow, stepBufferSeries, getDefrostState, type DefrostPhase,
+  DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN,
 } from './bufferStorage';
 import type {
   HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData,
@@ -257,6 +258,11 @@ export function runSimulation(
 
   for (let step = 0; step <= stepsToRun; step++) {
     const timeSec  = step * dt;
+    // Zuletzt gefahrene Erzeugerleistung: Bezugspunkt für die Schrittbegrenzung
+    // des Reglers. Wird vor den Vorgaben dieses Schritts (Abtauen, Sperrzeit,
+    // Mindestdurchsatz) gesichert, damit die Begrenzung an der tatsächlich
+    // gefahrenen Leistung ansetzt und nicht an einer Überschreibung.
+    const prevGeneratorPowerW = generatorPowerW;
 
     // Abtauvorgang (Pause → Entzug → Pause): zeitgesteuerte Vorgabe, gilt daher
     // sofort in diesem Schritt – Vorlauf, Snapshot und Bilanz passen zusammen.
@@ -453,12 +459,19 @@ export function runSimulation(
           generatorPowerW = genData.maxPower; generatorOn = true;
         }
       } else {
-        // variable: reiner I-Regler
+        // variable: reiner I-Regler (mit einstellbarer Schrittbegrenzung)
         const piResult = computeVariablePower(
           sensorTemp, genData.targetTemp,
           (genData.integralTime as number) ?? 120,
           genData.maxPower, genData.minPower,
-          generatorIntegral, dt
+          generatorIntegral, dt,
+          {
+            // Änderung je Schritt deckeln: unabhängig vom Regelfehler höchstens
+            // X % der Maximalleistung je 60 s (0 = Begrenzung aus).
+            prevPower: prevGeneratorPowerW,
+            maxStepPercentPerMin:
+              (genData.maxPowerStepPercentPerMin as number) ?? DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN,
+          }
         );
         generatorPowerW   = piResult.power;
         generatorIntegral = piResult.newIntegral;

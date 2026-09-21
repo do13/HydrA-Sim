@@ -68,7 +68,7 @@ describe('Standardwerte des Wärmeerzeugers', () => {
     const gen = createDefaultNode('heat-generator', { x: 0, y: 0 });
     const d = gen.data as { sensor?: unknown; minFlowM3h?: number; defrostEvents?: unknown[] };
     expect(d.sensor).toEqual({ type: 'node-supply', nodeId: gen.id });
-    expect(d.minFlowM3h).toBe(0.05);
+    expect(d.minFlowM3h).toBe(0.1);
     expect(d.defrostEvents).toEqual([]);
   });
 });

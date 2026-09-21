@@ -162,6 +162,74 @@ describe('computeVariablePower – reiner I-Regler', () => {
     const { newIntegral } = computeVariablePower(60, 65, Ti, maxP, minP, 0, dt);
     expect(isNaN(newIntegral)).toBe(false);
   });
+
+  // ── Schrittbegrenzung (Slew Rate) ──────────────────────────────────────────
+
+  describe('Schrittbegrenzung je 60 s', () => {
+    const demandHuge = 1e6;            // Integral so groß, dass der Regler Volllast fordert
+    const limit30 = { prevPower: 0, maxStepPercentPerMin: 30 }; // 30 % von 8000 W = 2400 W/min
+
+    it('deckelt die Änderung unabhängig vom Regelfehler', () => {
+      const { power } = computeVariablePower(5, 65, Ti, maxP, minP, demandHuge, dt, limit30);
+      expect(power).toBeCloseTo(2400, 6);
+    });
+
+    it('rampt von der zuletzt gefahrenen Leistung weiter', () => {
+      const { power } = computeVariablePower(5, 65, Ti, maxP, minP, demandHuge, dt, {
+        prevPower: 2400, maxStepPercentPerMin: 30,
+      });
+      expect(power).toBeCloseTo(4800, 6);
+    });
+
+    it('skaliert mit dem Zeitschritt', () => {
+      const { power } = computeVariablePower(5, 65, Ti, maxP, minP, demandHuge, 30, limit30);
+      expect(power).toBeCloseTo(1200, 6);
+    });
+
+    it('bremst auch eine fallende Leistung', () => {
+      const { power } = computeVariablePower(80, 65, Ti, maxP, minP, 0, dt, {
+        prevPower: maxP, maxStepPercentPerMin: 30,
+      });
+      expect(power).toBeCloseTo(maxP - 2400, 6);
+    });
+
+    it('0 = Begrenzung aus', () => {
+      const { power } = computeVariablePower(5, 65, Ti, maxP, minP, demandHuge, dt, {
+        prevPower: 0, maxStepPercentPerMin: 0,
+      });
+      expect(power).toBe(maxP);
+    });
+
+    it('Anti-Windup: Integrator friert während der Rampe ein', () => {
+      const r = computeVariablePower(5, 65, Ti, maxP, minP, demandHuge, dt, limit30);
+      expect(r.newIntegral).toBe(demandHuge);
+    });
+
+    it('Bezugswert ist auf den Stellbereich begrenzt (nach Abtauen kein Kühlen)', () => {
+      // Vorher lief der Erzeuger mit negativer Leistung (Abtau-Entzug), Integral ist 0:
+      // der Regler darf nicht ins Negative rampen, sondern beginnt bei der Untergrenze.
+      const { power } = computeVariablePower(65, 65, Ti, maxP, minP, 0, dt, {
+        prevPower: -3000, maxStepPercentPerMin: 30,
+      });
+      expect(power).toBe(0);
+    });
+
+    it('hält die Grenze über eine ganze Rampe ein und erreicht Volllast', () => {
+      let integral = 0;
+      let power = 0;
+      for (let i = 0; i < 10; i++) {
+        const r = computeVariablePower(5, 65, Ti, maxP, minP, integral, dt, {
+          prevPower: power, maxStepPercentPerMin: 30,
+        });
+        expect(r.power).toBeGreaterThanOrEqual(power);          // Rampe nach oben
+        expect(r.power - power).toBeLessThanOrEqual(2400 + 1e-6);
+        power = r.power;
+        integral = r.newIntegral;
+      }
+      // 30 %/min ⇒ nach 4 Schritten (4 min) ist die Maximalleistung erreicht
+      expect(power).toBe(maxP);
+    });
+  });
 });
 
 // ── Lockout periods ───────────────────────────────────────────────────────────

@@ -6,7 +6,8 @@ describe('Pump Efficiency Curve (Phase 10)', () => {
   it('should create default pump with efficiency-curve mode', () => {
     const pump = createDefaultNode('pump', { x: 0, y: 0 });
     expect(pump.type).toBe('pump');
-    expect(pump.data.mode).toBe('efficiency-curve');
+    // Standard ist heute Konstantdruck; die Kennlinienparameter bleiben erhalten
+    expect(pump.data.mode).toBe('constant-pressure');
     expect(pump.data.maxHead).toBe(6);
     expect(pump.data.maxPower).toBe(40);
   });

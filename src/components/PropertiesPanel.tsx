@@ -26,6 +26,7 @@ import { useTimeline } from '../context/SimTimelineContext';
 import { computeRadiatorHeat } from '../engine/thermodynamics';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
+import { DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN } from '../engine/bufferStorage';
 import { NumberInput } from './NumberInput';
 
 interface Props {
@@ -817,7 +818,8 @@ function HeatGeneratorPanel({
         <Section title="Variable Leistung – Regelung">
           <p className="text-xs text-gray-400 -mt-1">
             Reiner I-Regler: die Leistung läuft bei 1 K Regelabweichung in Ti Sekunden
-            von 0 auf 100 %.
+            von 0 auf 100 %. Die Schrittbegrenzung deckelt zusätzlich die Änderungs-
+            geschwindigkeit (in % der Maximalleistung je 60 s, 0 = aus).
           </p>
           <Field label="Zieltemperatur">
             <NumInput value={data.targetTemp} onChange={v => onUpdate({ targetTemp: v })} min={20} max={95} step={1} unit="°C" />
@@ -825,7 +827,19 @@ function HeatGeneratorPanel({
           <Field label="Integralzeit Ti">
             <NumInput value={(data.integralTime as number) ?? 120} onChange={v => onUpdate({ integralTime: v })} min={10} max={3600} step={10} unit="s" />
           </Field>
-          <p className="text-xs text-gray-400">Empfehlung: 60–600 s.</p>
+          <p className="text-xs text-gray-400">Empfehlung: 300–2000 s.</p>
+          <Field label="Schrittbegrenzung je 60 s">
+            <NumInput
+              value={(data.maxPowerStepPercentPerMin as number) ?? DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN}
+              onChange={v => onUpdate({ maxPowerStepPercentPerMin: v })}
+              min={0} max={100} step={5} unit={''} />
+          </Field>
+          <p className="text-xs text-gray-400">
+            Änderung der Leistung höchstens um diesen Anteil der Maximalleistung je 60 s –
+            unabhängig vom Regelfehler (Slew Rate, z. B. Verdichterschutz).
+            {' '}Aktuell ≈ {Math.round(data.maxPower * (((data.maxPowerStepPercentPerMin as number) ?? DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN) / 100))} W/min.
+            0 = Begrenzung aus.
+          </p>
           <SensorField label="Temperatursensor" sensor={sensor} bufferLayers={bufLayers}
             allNodes={allNodes} preferredNodeId={nodeId} onChange={s => onUpdate({ sensor: s })} />
         </Section>

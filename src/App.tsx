@@ -126,9 +126,9 @@ function FlowApp() {
   const [globalParams, setGlobalParams] = useState<GlobalParams>({
     outsideTemp: -5,
     simDuration: 36000,
-    timeStep: 60,
+    timeStep: 30,
     valveActuatorTime: 600,
-    designSupplyTemp: 70,
+    designSupplyTemp: 55,
     kvsMaxDpRadiator: 10000,
     kvsMaxFlowRadiator: 0.5,
     kvsMinSpread: 3,

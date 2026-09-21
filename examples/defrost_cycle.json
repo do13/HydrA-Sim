@@ -5,7 +5,10 @@
     {
       "id": "gen-1",
       "type": "heat-generator",
-      "position": { "x": 80, "y": 400 },
+      "position": {
+        "x": 120,
+        "y": 100
+      },
       "data": {
         "label": "Wärmepumpe",
         "description": "Erzeuger mit integrierter Pumpe (Konstantdruck). Abtauung um 00:30 und 01:15.",
@@ -14,14 +17,17 @@
         "minPower": 0,
         "targetTemp": 60,
         "proportionalBand": 5,
-        "integralTime": 120,
-        "sensor": { "type": "buffer-layer", "layerIndex": 9 },
+        "integralTime": 1200,
+        "sensor": {
+          "type": "buffer-layer",
+          "layerIndex": 9
+        },
         "onTemp": 50,
         "offTemp": 60,
         "pumpMode": "constant-pressure",
         "pumpConstantPressure": 8000,
         "pumpMinFlow": 0.3,
-        "pumpMaxFlow": 1.0,
+        "pumpMaxFlow": 1,
         "pumpConstantFlow": 0.5,
         "pumpMaxHead": 6,
         "pumpMaxPower": 40,
@@ -32,34 +38,54 @@
           {
             "id": "defrost-1",
             "startTime": 1800,
-            "pauseBefore": 120,
+            "pauseBefore": 60,
             "extractPowerW": 3000,
-            "extractDuration": 600,
-            "pauseAfter": 120,
-            "pumpBoostPercent": 20
+            "extractDuration": 180,
+            "pauseAfter": 60,
+            "pumpBoostPercent": 100
           },
           {
             "id": "defrost-2",
             "startTime": 4500,
-            "pauseBefore": 120,
+            "pauseBefore": 60,
             "extractPowerW": 3000,
-            "extractDuration": 600,
-            "pauseAfter": 120,
-            "pumpBoostPercent": 20
+            "extractDuration": 180,
+            "pauseAfter": 60,
+            "pumpBoostPercent": 100
           }
         ]
-      }
+      },
+      "measured": {
+        "width": 150,
+        "height": 169
+      },
+      "selected": true,
+      "dragging": false
     },
     {
       "id": "tee-vl",
       "type": "tee",
-      "position": { "x": 420, "y": 210 },
-      "data": { "label": "Verteiler VL" }
+      "position": {
+        "x": 420,
+        "y": 210
+      },
+      "data": {
+        "label": "Verteiler",
+        "description": "Hier wird immer die\nRücklauftemperatur\nangezeigt"
+      },
+      "measured": {
+        "width": 113,
+        "height": 81
+      },
+      "selected": false
     },
     {
       "id": "rad-1",
       "type": "radiator",
-      "position": { "x": 700, "y": 60 },
+      "position": {
+        "x": 700,
+        "y": 60
+      },
       "data": {
         "label": "HK Wohnzimmer",
         "nominalPower": 1500,
@@ -70,12 +96,20 @@
         "roomHeatCapacity": 500,
         "roomHeatLoss": 15,
         "externalHeatSourceIds": []
-      }
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false
     },
     {
       "id": "rad-2",
       "type": "radiator",
-      "position": { "x": 700, "y": 440 },
+      "position": {
+        "x": 670,
+        "y": 380
+      },
       "data": {
         "label": "HK Schlafzimmer",
         "nominalPower": 1000,
@@ -86,22 +120,37 @@
         "roomHeatCapacity": 400,
         "roomHeatLoss": 12,
         "externalHeatSourceIds": []
-      }
+      },
+      "measured": {
+        "width": 164,
+        "height": 224
+      },
+      "selected": false,
+      "dragging": false
     },
     {
       "id": "buf-1",
       "type": "buffer",
-      "position": { "x": 300, "y": 400 },
+      "position": {
+        "x": 170,
+        "y": 400
+      },
       "data": {
         "label": "Reihenpuffer",
         "description": "2-Anschluss-Puffer im Rücklauf. Der Eingang bleibt frei: hier tritt der implizite Heizkreisrücklauf ein. Der Ausgang speist den Erzeuger-Eingang (cold-in).",
         "topology": "series-return",
-        "bufferVolume": 300,
+        "bufferVolume": 100,
         "bufferLayers": 10,
         "bufferInitTemp": 45,
         "bufferHeatLoss": 5,
         "turbulenceFactor": 0.02
-      }
+      },
+      "measured": {
+        "width": 212,
+        "height": 152
+      },
+      "selected": false,
+      "dragging": false
     }
   ],
   "edges": [
@@ -111,7 +160,11 @@
       "sourceHandle": "hot-out",
       "target": "tee-vl",
       "type": "pipe",
-      "data": { "innerDiameter": 20, "length": 3 }
+      "data": {
+        "innerDiameter": 20,
+        "length": 3
+      },
+      "selected": false
     },
     {
       "id": "p-rad-1",
@@ -119,7 +172,11 @@
       "sourceHandle": "a",
       "target": "rad-1",
       "type": "pipe",
-      "data": { "innerDiameter": 15, "length": 4 }
+      "data": {
+        "innerDiameter": 15,
+        "length": 4
+      },
+      "selected": false
     },
     {
       "id": "p-rad-2",
@@ -127,7 +184,11 @@
       "sourceHandle": "b",
       "target": "rad-2",
       "type": "pipe",
-      "data": { "innerDiameter": 15, "length": 6 }
+      "data": {
+        "innerDiameter": 15,
+        "length": 6
+      },
+      "selected": false
     },
     {
       "id": "p-rl-puffer-erzeuger",
@@ -136,13 +197,17 @@
       "target": "gen-1",
       "targetHandle": "cold-in",
       "type": "pipe",
-      "data": { "innerDiameter": 22, "length": 2 }
+      "data": {
+        "innerDiameter": 22,
+        "length": 2
+      },
+      "selected": false
     }
   ],
   "globalParams": {
     "outsideTemp": -5,
     "simDuration": 7200,
-    "timeStep": 60,
+    "timeStep": 30,
     "valveActuatorTime": 600,
     "designSupplyTemp": 70,
     "kvsMaxDpRadiator": 10000,

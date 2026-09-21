@@ -505,7 +505,11 @@ describe('VL/RL-Rollen (Phase 15)', () => {
 
   it('Primärkreis: Druckmodus wird aus Rohrnetz und Kennlinie gelöst', () => {
     const atPressure = (p: number) => {
-      const { nodes, edges } = makeParallelBufferCircuit({ pumpMode: 'constant-pressure', pumpConstantPressure: p });
+      // Ohne Envelope, damit der eingestellte Druck unverfälscht anliegt (hier soll
+      // nur die Kopplung Druck ↔ Durchfluss des Primärkreises geprüft werden).
+      const { nodes, edges } = makeParallelBufferCircuit({
+        pumpMode: 'constant-pressure', pumpConstantPressure: p, pumpApplyCurveLimit: false,
+      });
       return solveHydraulics(nodes, edges, new Map([['rad', 20]]), { supplyTemp: 60 });
     };
     const low = atPressure(3000);

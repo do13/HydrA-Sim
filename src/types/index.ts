@@ -159,6 +159,14 @@ export type HeatGeneratorData = Record<string, unknown> & {
   minFlowM3h?: number;
   /** Abtauvorgänge (optional, z. B. für Luft-Wasser-Wärmepumpen). */
   defrostEvents?: DefrostEvent[];
+  /**
+   * Schrittbegrenzung des I-Reglers (Slew Rate): Die Leistung darf sich –
+   * unabhängig von der Höhe des Regelfehlers – höchstens um diesen Anteil von
+   * `maxPower` je 60 s ändern [%/min]. 0 = Begrenzung aus.
+   *
+   * Fehlt das Feld (ältere Projektdateien), gilt `DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN`.
+   */
+  maxPowerStepPercentPerMin?: number;
 };
 
 /** Buffer storage node (topology: 4-port parallel or 2-port series-return) */
@@ -238,8 +246,8 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
         id, type: 'pump' as const, position,
         data: {
           label: 'Pumpe',
-          mode: 'efficiency-curve',
-          constantPressure: 5000,
+          mode: 'constant-pressure',
+          constantPressure: 15000,
           constantFlow: 0.5,
           maxHead: 6, // m (e.g., high-efficiency pump: 6m at Q=0)
           maxPower: 40, // W (e.g., high-efficiency pump: 40W max)
@@ -258,7 +266,7 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           proportionalBand: 2,
           roomStartTemp: 15,
           roomHeatCapacity: 50,
-          roomHeatLoss: 100,
+          roomHeatLoss: 50,
           externalHeatSourceIds: [],
         },
       };
@@ -285,20 +293,25 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
         id, type: 'heat-generator' as const, position,
         data: {
           label: 'Wärmeerzeuger',
-          mode: 'on-off',
+          mode: 'variable',
           maxPower: 8000,
-          minPower: 0,
-          targetTemp: 65,
-          integralTime: 120,
+          minPower: 2000,
+          targetTemp: 55,
+          integralTime: 1000,
           // Startauswahl: der Erzeuger regelt seine eigene Vorlauftemperatur
           sensor: { type: 'node-supply', nodeId: id },
           onTemp: 55,
           offTemp: 65,
-          pumpMode: 'constant',
+          pumpMode: 'constant-pressure',
           pumpMinFlow: 0.3,
           pumpMaxFlow: 1.0,
           pumpConstantFlow: 0.6,
-          minFlowM3h: 0.05,
+          pumpConstantPressure: 15000,
+          pumpMaxPower: 70,
+          pumpMaxHead: 8,
+          pumpApplyCurveLimit: true,
+          minFlowM3h: 0.1,
+          maxPowerStepPercentPerMin: 25,
           lockoutPeriods: [],
           defrostEvents: [],
         } as HeatGeneratorData,
@@ -309,10 +322,10 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
         data: {
           label: 'Pufferspeicher',
           topology: 'parallel',
-          bufferVolume: 300,
+          bufferVolume: 100,
           bufferLayers: 10,
-          bufferInitTemp: 40,
-          bufferHeatLoss: 5,
+          bufferInitTemp: 35,
+          bufferHeatLoss: 2,
           turbulenceFactor: 0.02,
         } as BufferData,
       };

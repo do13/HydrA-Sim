@@ -134,8 +134,8 @@ describe('Beispielnetze für Puffer-Hydrauliken', () => {
       expect(p.buffer!.generatorSupplyTemp!).toBeLessThan(p.buffer!.generatorReturnTemp!);
     }
 
-    // 2 Vorgänge × 600 s × 3000 W = 1000 Wh
-    expect(balance!.defrostExtractWh).toBeCloseTo(1000, 6);
+    // 2 Vorgänge × 180 s × 3000 W = 300 Wh
+    expect(balance!.defrostExtractWh).toBeCloseTo(300, 6);
     expect(balance!.generatorHeatWh).toBeGreaterThan(0);
   });
 });

@@ -151,6 +151,17 @@ export function getGeneratorSensorTemp(
 }
 
 /**
+ * Schrittbegrenzung des I-Reglers in % von `maxPower` je 60 s, wenn das Feld in
+ * der Projektdatei fehlt (ältere Dateien). 0 = Begrenzung aus.
+ */
+export const DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN = 30;
+
+/** Ergebnis der Schrittbegrenzung – getrennt berechenbar (auch für die UI). */
+export function maxPowerStepW(maxPower: number, percentPerMin: number, dt: number): number {
+  return Math.max(0, maxPower) * (Math.max(0, percentPerMin) / 100) * (dt / 60);
+}
+
+/**
  * Reiner I-Regler für die variable Erzeugerleistung (der P-Anteil entfällt).
  *
  * Die Leistung folgt ausschließlich dem aufintegrierten Regelfehler. Auslegung
@@ -158,10 +169,23 @@ export function getGeneratorSensorTemp(
  * bei 1 K Regelabweichung von 0 auf die Maximalleistung läuft
  * (Ki = maxPower / integralTime [W je K·s]).
  *
+ * `options.maxStepPercentPerMin` begrenzt zusätzlich die **Änderung** der
+ * Stellgröße: unabhängig davon, wie groß der Regelfehler ist, darf sich die
+ * Leistung höchstens um diesen Anteil von `maxPower` je 60 s ändern
+ * (Slew Rate, z. B. Verdichterschutz). Bezugspunkt ist die zuletzt gefahrene
+ * Leistung `options.prevPower`, begrenzt auf den Stellbereich
+ * [minPower, maxPower] – dadurch rampt der Erzeuger nach einer Vorgabe
+ * (Abtauen, Sperrzeit, Mindestdurchsatz) aus dem erlaubten Bereich heraus,
+ * statt aus einem kurzzeitig negativen Wert.
+ *
  * Anti-Windup: der Integrator friert ein, wenn die Stellgröße in Richtung des
- * Regelfehlers an der Grenze liegt.
+ * Regelfehlers festgehalten wird – an der Leistungsgrenze **oder** durch die
+ * Schrittbegrenzung. Sonst liefe der Integrator über und die Leistung würde
+ * überschwingen, sobald die Begrenzung freigegeben ist.
  *
  * @param integral aufintegrierter Regelfehler [K·s]
+ * @param options.prevPower zuletzt gefahrene Leistung [W]
+ * @param options.maxStepPercentPerMin Schrittbegrenzung [% von maxPower je 60 s], 0 = aus
  */
 export function computeVariablePower(
   sensorTemp: number,
@@ -170,17 +194,39 @@ export function computeVariablePower(
   maxPower: number,
   minPower: number,
   integral: number,
-  dt: number
+  dt: number,
+  options: { prevPower?: number; maxStepPercentPerMin?: number } = {}
 ): { power: number; newIntegral: number } {
+  const { prevPower, maxStepPercentPerMin = 0 } = options;
   const Ti = Math.max(1, integralTime);
   const Ki = maxPower / Ti; // W je (K·s)
   const error = targetTemp - sensorTemp;
 
-  const power = Math.max(minPower, Math.min(maxPower, Ki * integral));
+  // Wunschleistung aus dem Integrator, begrenzt auf den Stellbereich
+  const demand = Math.max(minPower, Math.min(maxPower, Ki * integral));
 
+  // Schrittbegrenzung: Änderung je Zeitschritt deckeln
+  let power = demand;
+  let rateLimited = false;
+  if (maxStepPercentPerMin > 0 && typeof prevPower === 'number') {
+    const base = Math.max(minPower, Math.min(maxPower, prevPower));
+    const maxStep = maxPowerStepW(maxPower, maxStepPercentPerMin, dt);
+    power = Math.max(base - maxStep, Math.min(base + maxStep, demand));
+    rateLimited = power !== demand;
+  }
+
+  // Anti-Windup an der Leistungsgrenze …
   const saturatedHigh = power >= maxPower && error > 0;
   const saturatedLow  = power <= minPower && error < 0;
-  const newIntegral = (saturatedHigh || saturatedLow) ? integral : integral + error * dt;
+  // … und an der Schrittbegrenzung. Nur wenn der Fehler in dieselbe Richtung
+  // drückt wie die Begrenzung, wird der Integrator eingefroren; drückt der
+  // Fehler dagegen, muss der Integrator weiterlaufen (sonst käme die
+  // Sollwertbildung nie wieder zurück).
+  const heldUp   = rateLimited && power < demand && error > 0;
+  const heldDown = rateLimited && power > demand && error < 0;
+  const newIntegral = (saturatedHigh || saturatedLow || heldUp || heldDown)
+    ? integral
+    : integral + error * dt;
 
   return { power, newIntegral };
 }
