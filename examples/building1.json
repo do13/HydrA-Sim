@@ -6,8 +6,8 @@
       "id": "pump-0",
       "type": "pump",
       "position": {
-        "x": -300,
-        "y": -210
+        "x": -370,
+        "y": -300
       },
       "data": {
         "label": "Pumpe",
@@ -17,9 +17,9 @@
       },
       "measured": {
         "width": 148,
-        "height": 132
+        "height": 131
       },
-      "selected": true,
+      "selected": false,
       "dragging": false
     },
     {
@@ -30,7 +30,7 @@
         "y": -120
       },
       "data": {
-        "label": "Junction"
+        "label": "SZ"
       },
       "measured": {
         "width": 62,
@@ -43,13 +43,13 @@
       "id": "radiator-0",
       "type": "radiator",
       "position": {
-        "x": 780,
-        "y": -220
+        "x": 790,
+        "y": -250
       },
       "data": {
         "label": "HK Schlafzimmer 1",
-        "nominalPower": 1000,
-        "kVs": 0.3,
+        "nominalPower": 943,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 18,
@@ -58,7 +58,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -72,8 +72,8 @@
       },
       "data": {
         "label": "HK Schlafzimmer 2",
-        "nominalPower": 3000,
-        "kVs": 1,
+        "nominalPower": 2691,
+        "kVs": 1.35,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 18,
@@ -82,7 +82,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -95,7 +95,7 @@
         "y": -120
       },
       "data": {
-        "label": "Junction"
+        "label": "Keller"
       },
       "measured": {
         "width": 62,
@@ -113,8 +113,8 @@
       },
       "data": {
         "label": "HK WZ2",
-        "nominalPower": 3000,
-        "kVs": 0.2,
+        "nominalPower": 1980,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -123,7 +123,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -136,10 +136,10 @@
         "y": -110
       },
       "data": {
-        "label": "Junction"
+        "label": "Keller WZ"
       },
       "measured": {
-        "width": 62,
+        "width": 78,
         "height": 56
       },
       "selected": false,
@@ -156,7 +156,7 @@
         "label": "Junction"
       },
       "measured": {
-        "width": 62,
+        "width": 71,
         "height": 56
       },
       "selected": false,
@@ -171,8 +171,8 @@
       },
       "data": {
         "label": "HK WZ",
-        "nominalPower": 3000,
-        "kVs": 0.2,
+        "nominalPower": 3532,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -181,7 +181,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -190,13 +190,13 @@
       "id": "radiator-1789623665377",
       "type": "radiator",
       "position": {
-        "x": 410,
-        "y": 480
+        "x": 430,
+        "y": 560
       },
       "data": {
         "label": "HK Küche",
-        "nominalPower": 1500,
-        "kVs": 0.2,
+        "nominalPower": 1682,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -205,24 +205,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
-      },
-      "selected": false,
-      "dragging": false
-    },
-    {
-      "id": "tee-1789623665378",
-      "type": "tee",
-      "position": {
-        "x": 0,
-        "y": -130
-      },
-      "data": {
-        "label": "Junction"
-      },
-      "measured": {
-        "width": 62,
-        "height": 56
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -231,13 +214,13 @@
       "id": "radiator-1789623665379",
       "type": "radiator",
       "position": {
-        "x": 150,
-        "y": 70
+        "x": 280,
+        "y": -580
       },
       "data": {
-        "label": "HK Flur",
-        "nominalPower": 1000,
-        "kVs": 2,
+        "label": "EG Flur",
+        "nominalPower": 1418,
+        "kVs": 1.35,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -246,7 +229,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -255,14 +238,14 @@
       "id": "tee-1789623665380",
       "type": "tee",
       "position": {
-        "x": -60,
-        "y": -30
+        "x": -120,
+        "y": -400
       },
       "data": {
-        "label": "Junction"
+        "label": "Absperrhähne Keller"
       },
       "measured": {
-        "width": 62,
+        "width": 148,
         "height": 56
       },
       "selected": false,
@@ -272,29 +255,30 @@
       "id": "tee-1789623665381",
       "type": "tee",
       "position": {
-        "x": -130,
-        "y": 160
+        "x": -60,
+        "y": 80
       },
       "data": {
-        "label": "Junction"
+        "label": "Abzweig OG"
       },
       "measured": {
-        "width": 62,
+        "width": 94,
         "height": 56
       },
-      "selected": false
+      "selected": false,
+      "dragging": false
     },
     {
       "id": "radiator-1789623665382",
       "type": "radiator",
       "position": {
-        "x": -300,
-        "y": 380
+        "x": 140,
+        "y": -10
       },
       "data": {
         "label": "OG Bad",
-        "nominalPower": 2500,
-        "kVs": 0.2,
+        "nominalPower": 2345,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -303,7 +287,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -312,13 +296,13 @@
       "id": "radiator-1789623665383",
       "type": "radiator",
       "position": {
-        "x": -10,
-        "y": 420
+        "x": 130,
+        "y": 250
       },
       "data": {
-        "label": "Heizkörper",
-        "nominalPower": 1500,
-        "kVs": 0.2,
+        "label": "OG Balkonzimmer",
+        "nominalPower": 2186,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -327,7 +311,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -336,8 +320,8 @@
       "id": "source-1789623665387",
       "type": "source",
       "position": {
-        "x": -510,
-        "y": -180
+        "x": -620,
+        "y": -270
       },
       "data": {
         "label": "Wärmequelle",
@@ -345,7 +329,7 @@
       },
       "measured": {
         "width": 148,
-        "height": 116
+        "height": 115
       },
       "selected": false,
       "dragging": false
@@ -354,13 +338,13 @@
       "id": "radiator-1789623665388",
       "type": "radiator",
       "position": {
-        "x": 240,
-        "y": -310
+        "x": 270,
+        "y": -320
       },
       "data": {
-        "label": "HK Bad",
-        "nominalPower": 1500,
-        "kVs": 0.2,
+        "label": "EG Bad",
+        "nominalPower": 1684,
+        "kVs": 1.2,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -369,7 +353,7 @@
       },
       "measured": {
         "width": 164,
-        "height": 189
+        "height": 188
       },
       "selected": false,
       "dragging": false
@@ -378,18 +362,242 @@
       "id": "tee-1789623665389",
       "type": "tee",
       "position": {
-        "x": 50,
-        "y": -260
+        "x": 80,
+        "y": -230
       },
       "data": {
         "label": "Junction"
       },
       "measured": {
-        "width": 62,
+        "width": 71,
         "height": 56
       },
       "selected": false,
       "dragging": false
+    },
+    {
+      "id": "tee-1790249750759",
+      "type": "tee",
+      "position": {
+        "x": -170,
+        "y": 370
+      },
+      "data": {
+        "label": "Abzweig im Arbeitszimmer"
+      },
+      "measured": {
+        "width": 187,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790249750760",
+      "type": "radiator",
+      "position": {
+        "x": 120,
+        "y": 520
+      },
+      "data": {
+        "label": "OG Arbeitszimmer",
+        "nominalPower": 2354,
+        "kVs": 1.2,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790249750761",
+      "type": "radiator",
+      "position": {
+        "x": 120,
+        "y": 820
+      },
+      "data": {
+        "label": "OG Helena",
+        "nominalPower": 3868,
+        "kVs": 1.2,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1790249750762",
+      "type": "tee",
+      "position": {
+        "x": -410,
+        "y": 420
+      },
+      "data": {
+        "label": "Abzweig im DG"
+      },
+      "measured": {
+        "width": 112,
+        "height": 56
+      },
+      "selected": false
+    },
+    {
+      "id": "radiator-1790249750763",
+      "type": "radiator",
+      "position": {
+        "x": -180,
+        "y": 470
+      },
+      "data": {
+        "label": "DG Bad",
+        "nominalPower": 900,
+        "kVs": 1.2,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790249750764",
+      "type": "radiator",
+      "position": {
+        "x": -180,
+        "y": 730
+      },
+      "data": {
+        "label": "DG Flur",
+        "nominalPower": 2345,
+        "kVs": 0.8,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-1790249750765",
+      "type": "tee",
+      "position": {
+        "x": -510,
+        "y": 640
+      },
+      "data": {
+        "label": "Abzweig bei Friederike"
+      },
+      "measured": {
+        "width": 162,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790249750766",
+      "type": "radiator",
+      "position": {
+        "x": -180,
+        "y": 990
+      },
+      "data": {
+        "label": "DG Friederike",
+        "nominalPower": 2354,
+        "kVs": 1.2,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790249750767",
+      "type": "radiator",
+      "position": {
+        "x": -180,
+        "y": 1260
+      },
+      "data": {
+        "label": "DG Amelie",
+        "nominalPower": 1508,
+        "kVs": 1.2,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790249750768",
+      "type": "radiator",
+      "position": {
+        "x": -480,
+        "y": 1020
+      },
+      "data": {
+        "label": "Spitzboden",
+        "nominalPower": 1514,
+        "kVs": 0.8,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 15,
+        "roomHeatCapacity": 50,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 188
+      },
+      "selected": false
     }
   ],
   "edges": [
@@ -400,7 +608,9 @@
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 1
+        "length": 1,
+        "labelOffsetX": 7.1667617142837186,
+        "labelOffsetY": -55.28644751018869
       },
       "selected": false
     },
@@ -411,7 +621,9 @@
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 5
+        "length": 5,
+        "labelOffsetX": 4.095292408162125,
+        "labelOffsetY": 16.3811696326485
       },
       "selected": false
     },
@@ -433,7 +645,9 @@
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 2
+        "length": 2,
+        "labelOffsetX": 51.19115510202656,
+        "labelOffsetY": 33.78616236733753
       },
       "selected": false
     },
@@ -466,7 +680,9 @@
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 4
+        "length": 4,
+        "labelOffsetX": 65.524678530594,
+        "labelOffsetY": 16.3811696326485
       },
       "selected": false
     },
@@ -477,19 +693,11 @@
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 5
+        "length": 5,
+        "labelOffsetX": 40.602127123859,
+        "labelOffsetY": 174.9693097318829
       },
       "selected": false
-    },
-    {
-      "id": "pipe-1789624423387",
-      "source": "tee-1789623665378",
-      "target": "radiator-1789623665379",
-      "type": "pipe",
-      "data": {
-        "innerDiameter": 15,
-        "length": 5
-      }
     },
     {
       "id": "pipe-1789624601054",
@@ -503,23 +711,12 @@
       "selected": false
     },
     {
-      "id": "pipe-1789624615635",
-      "source": "tee-1789623665380",
-      "target": "tee-1789623665378",
-      "type": "pipe",
-      "data": {
-        "innerDiameter": 26,
-        "length": 0.5
-      },
-      "selected": false
-    },
-    {
       "id": "pipe-1789624626165",
       "source": "tee-1789623665380",
       "target": "tee-1789623665381",
       "type": "pipe",
       "data": {
-        "innerDiameter": 22,
+        "innerDiameter": 20,
         "length": 5
       },
       "selected": false
@@ -531,7 +728,7 @@
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 3
+        "length": 2
       },
       "selected": false
     },
@@ -541,9 +738,10 @@
       "target": "radiator-1789623665383",
       "type": "pipe",
       "data": {
-        "innerDiameter": 15,
-        "length": 5
-      }
+        "innerDiameter": 13,
+        "length": 4
+      },
+      "selected": false
     },
     {
       "id": "pipe-1789625140917",
@@ -557,24 +755,13 @@
       "selected": false
     },
     {
-      "id": "pipe-1789625290018",
-      "source": "tee-1789623665378",
-      "target": "tee-1789623665389",
-      "type": "pipe",
-      "data": {
-        "innerDiameter": 20,
-        "length": 0.5
-      },
-      "selected": false
-    },
-    {
       "id": "pipe-1789625307457",
       "source": "tee-1789623665389",
       "target": "radiator-1789623665388",
       "type": "pipe",
       "data": {
         "innerDiameter": 13,
-        "length": 4
+        "length": 5
       },
       "selected": false
     },
@@ -588,12 +775,177 @@
         "length": 3
       },
       "selected": false
+    },
+    {
+      "id": "pipe-1790249823748",
+      "source": "tee-1789623665380",
+      "target": "tee-1789623665389",
+      "sourceHandle": "a",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 1,
+        "labelOffsetX": 59.38173991835081,
+        "labelOffsetY": 13.309700326526906
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790250027974",
+      "source": "tee-1789623665380",
+      "target": "radiator-1789623665379",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 3,
+        "labelOffsetX": 44.02439338774284,
+        "labelOffsetY": -64.50085542855346
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251114553",
+      "source": "tee-1789623665381",
+      "target": "tee-1790249750759",
+      "sourceHandle": "a",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 16,
+        "length": 5
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251142937",
+      "source": "tee-1790249750759",
+      "target": "radiator-1790249750760",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 2
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251154189",
+      "source": "tee-1790249750759",
+      "target": "radiator-1790249750761",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 2
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251266794",
+      "source": "tee-1789623665380",
+      "target": "tee-1790249750762",
+      "sourceHandle": "a",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 8,
+        "labelOffsetX": 0,
+        "labelOffsetY": 0
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251348784",
+      "source": "tee-1790249750762",
+      "target": "radiator-1790249750763",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 2,
+        "labelOffsetX": 0,
+        "labelOffsetY": -1.2294102900688082
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251366533",
+      "source": "tee-1790249750762",
+      "target": "radiator-1790249750764",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 15,
+        "length": 2,
+        "labelOffsetX": 13.286520810901886,
+        "labelOffsetY": 125.4838076585178
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251449958",
+      "source": "tee-1790249750762",
+      "target": "tee-1790249750765",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 16,
+        "length": 5
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251480531",
+      "source": "tee-1790249750765",
+      "target": "radiator-1790249750766",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 1,
+        "labelOffsetX": 41.088972722774464,
+        "labelOffsetY": 113.67356693771613
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251507124",
+      "source": "tee-1790249750765",
+      "target": "radiator-1790249750767",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 1,
+        "labelOffsetX": 42.81212261290607,
+        "labelOffsetY": 239.15737459623392
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790251527325",
+      "source": "tee-1790249750762",
+      "target": "radiator-1790249750768",
+      "sourceHandle": "a",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 4,
+        "labelOffsetX": -26.81991142183517,
+        "labelOffsetY": 203.72665243382892
+      },
+      "selected": false
     }
   ],
   "globalParams": {
     "outsideTemp": -5,
     "simDuration": 36000,
     "timeStep": 60,
-    "valveActuatorTime": 1800
+    "valveActuatorTime": 1800,
+    "designSupplyTemp": 55,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 3,
+    "externalHeatSources": []
   }
 }
