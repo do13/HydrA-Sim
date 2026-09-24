@@ -12,7 +12,7 @@
       "data": {
         "label": "Pumpe",
         "mode": "constant-pressure",
-        "constantPressure": 15000,
+        "constantPressure": 25000,
         "constantFlow": 0.5
       },
       "measured": {
@@ -49,7 +49,7 @@
       "data": {
         "label": "HK Schlafzimmer 1",
         "nominalPower": 943,
-        "kVs": 1.2,
+        "kVs": 0.5,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 18,
@@ -73,12 +73,12 @@
       "data": {
         "label": "HK Schlafzimmer 2",
         "nominalPower": 2691,
-        "kVs": 1.35,
+        "kVs": 1.3,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 18,
         "roomHeatCapacity": 400,
-        "roomHeatLoss": 12
+        "roomHeatLoss": 30
       },
       "measured": {
         "width": 164,
@@ -114,12 +114,12 @@
       "data": {
         "label": "HK WZ2",
         "nominalPower": 1980,
-        "kVs": 1.2,
+        "kVs": 1,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 40
       },
       "measured": {
         "width": 164,
@@ -172,12 +172,12 @@
       "data": {
         "label": "HK WZ",
         "nominalPower": 3532,
-        "kVs": 1.2,
+        "kVs": 1,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 48
       },
       "measured": {
         "width": 164,
@@ -196,12 +196,12 @@
       "data": {
         "label": "HK Küche",
         "nominalPower": 1682,
-        "kVs": 1.2,
+        "kVs": 1,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 33
       },
       "measured": {
         "width": 164,
@@ -220,12 +220,12 @@
       "data": {
         "label": "EG Flur",
         "nominalPower": 1418,
-        "kVs": 1.35,
+        "kVs": 0.15,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 13
       },
       "measured": {
         "width": 164,
@@ -259,7 +259,9 @@
         "y": 80
       },
       "data": {
-        "label": "Abzweig OG"
+        "label": "Abzweig OG",
+        "pressureLossMode": "kvs",
+        "kvsJunction": 1.53
       },
       "measured": {
         "width": 94,
@@ -278,12 +280,12 @@
       "data": {
         "label": "OG Bad",
         "nominalPower": 2345,
-        "kVs": 1.2,
+        "kVs": 0.607,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 36
       },
       "measured": {
         "width": 164,
@@ -302,12 +304,12 @@
       "data": {
         "label": "OG Balkonzimmer",
         "nominalPower": 2186,
-        "kVs": 1.2,
+        "kVs": 0.6,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 30
       },
       "measured": {
         "width": 164,
@@ -344,12 +346,12 @@
       "data": {
         "label": "EG Bad",
         "nominalPower": 1684,
-        "kVs": 1.2,
+        "kVs": 1,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 100
+        "roomHeatLoss": 28
       },
       "measured": {
         "width": 164,
@@ -366,7 +368,10 @@
         "y": -230
       },
       "data": {
-        "label": "Junction"
+        "label": "Junction",
+        "zetaValue": 3.5,
+        "pressureLossMode": "kvs",
+        "kvsJunction": 1.53
       },
       "measured": {
         "width": 71,
@@ -402,19 +407,19 @@
       "data": {
         "label": "OG Arbeitszimmer",
         "nominalPower": 2354,
-        "kVs": 1.2,
+        "kVs": 0.6,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 50,
+        "roomHeatLoss": 30,
         "externalHeatSourceIds": []
       },
       "measured": {
         "width": 164,
         "height": 188
       },
-      "selected": false,
+      "selected": true,
       "dragging": false
     },
     {
@@ -450,7 +455,9 @@
         "y": 420
       },
       "data": {
-        "label": "Abzweig im DG"
+        "label": "Abzweig im DG",
+        "pressureLossMode": "kvs",
+        "kvsJunction": 1.53
       },
       "measured": {
         "width": 112,
@@ -468,12 +475,12 @@
       "data": {
         "label": "DG Bad",
         "nominalPower": 900,
-        "kVs": 1.2,
+        "kVs": 1,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 50,
+        "roomHeatLoss": 20,
         "externalHeatSourceIds": []
       },
       "measured": {
@@ -493,7 +500,7 @@
       "data": {
         "label": "DG Flur",
         "nominalPower": 2345,
-        "kVs": 0.8,
+        "kVs": 0.7,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -535,12 +542,12 @@
       "data": {
         "label": "DG Friederike",
         "nominalPower": 2354,
-        "kVs": 1.2,
+        "kVs": 0.6,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 50,
+        "roomHeatLoss": 20,
         "externalHeatSourceIds": []
       },
       "measured": {
@@ -560,12 +567,12 @@
       "data": {
         "label": "DG Amelie",
         "nominalPower": 1508,
-        "kVs": 1.2,
+        "kVs": 0.681,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 50,
+        "roomHeatLoss": 20,
         "externalHeatSourceIds": []
       },
       "measured": {
@@ -585,7 +592,7 @@
       "data": {
         "label": "Spitzboden",
         "nominalPower": 1514,
-        "kVs": 0.8,
+        "kVs": 1,
         "targetTemp": 20,
         "proportionalBand": 2,
         "roomStartTemp": 15,
@@ -749,7 +756,7 @@
       "target": "pump-0",
       "type": "pipe",
       "data": {
-        "innerDiameter": 28,
+        "innerDiameter": 30,
         "length": 5
       },
       "selected": false
@@ -944,7 +951,7 @@
     "valveActuatorTime": 1800,
     "designSupplyTemp": 55,
     "kvsMaxDpRadiator": 10000,
-    "kvsMaxFlowRadiator": 0.5,
+    "kvsMaxFlowRadiator": 0.2,
     "kvsMinSpread": 3,
     "externalHeatSources": []
   }

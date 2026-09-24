@@ -25,6 +25,7 @@ import { PipeEdge } from './components/edges/PipeEdge';
 import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { Charts } from './components/Charts';
+import { HydraulicsReport } from './components/HydraulicsReport';
 import { HydraulicsContext } from './context/HydraulicsContext';
 import { SimTimelineContext } from './context/SimTimelineContext';
 import { TopologyContext } from './context/TopologyContext';import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
@@ -146,6 +147,7 @@ function FlowApp() {
     return Number.isFinite(saved) && saved > 150 ? saved : 424;
   });
   const [chartsExpanded, setChartsExpanded] = useState(false);
+  const [showHydraulicsReport, setShowHydraulicsReport] = useState(false);
   // Projektname: Titelleiste + Projektdatei
   const [projectName, setProjectName] = useState('Unbenanntes Projekt');
   useEffect(() => {
@@ -203,6 +205,7 @@ function FlowApp() {
     const isGenPressureMode = genPumpMode === 'constant-pressure' || genPumpMode === 'proportional-pressure';
     const generatorFlow = (genNode && !isGenPressureMode) ? ((genNode.data as any).pumpConstantFlow ?? 0.5) : undefined;
     setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp, generatorFlow }));
+    setShowHydraulicsReport(true);
   }, [nodes, edges, globalParams.designSupplyTemp]);
 
   // Auto-Solve nur bei **relevanten** Netzänderungen anstoßen.
@@ -593,18 +596,15 @@ function FlowApp() {
                 <span className="font-semibold">Hydraulik (t=0)</span>
                 <span>Pumpe: {formatPressure(hydraulicResult.pumpPressurePa)}</span>
                 <span>Gesamt: {hydraulicResult.totalFlowM3h.toFixed(3)} m³/h</span>
-                {hydraulicResult.radiatorFlows.map(r => {
-                  const n = nodes.find(x => x.id === r.nodeId);
-                  const lbl = n ? (n.data as RadiatorData).label : r.nodeId;
-                  return (
-                    <span key={r.nodeId} className="bg-indigo-100 rounded px-1">
-                      {lbl}: {r.flowM3h.toFixed(3)} m³/h
-                    </span>
-                  );
-                })}
+                <button
+                  className="px-2 py-0.5 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-700 font-medium transition-colors"
+                  onClick={() => setShowHydraulicsReport(v => !v)}
+                >
+                  {showHydraulicsReport ? '▲ Tabelle' : '▼ Tabelle'}
+                </button>
               </>
             )}
-            <button className="ml-auto text-gray-400 hover:text-gray-600" onClick={() => setHydraulicResult(null)}>✕</button>
+            <button className="ml-auto text-gray-400 hover:text-gray-600" onClick={() => { setHydraulicResult(null); setShowHydraulicsReport(false); }}>✕</button>
           </div>
         )}
 
@@ -670,6 +670,14 @@ function FlowApp() {
           />
         </div>
 
+        {showHydraulicsReport && hydraulicResult && !hydraulicResult.error && (
+          <HydraulicsReport
+            hydraulicResult={hydraulicResult}
+            nodes={nodes}
+            globalParams={globalParams}
+            onClose={() => setShowHydraulicsReport(false)}
+          />
+        )}
         {simResult && (
           <Charts
             result={simResult}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 /**
  * Zahleneingabe, bei der sich das letzte Zeichen löschen lässt.
@@ -26,6 +26,9 @@ export function NumberInput({
   const [text, setText] = useState(() => String(value));
   const [syncedValue, setSyncedValue] = useState(value);
   const [editing, setEditing] = useState(false);
+  // Holds the onChange from when the user focused — so blur always commits to the
+  // node that was being edited, not the node selected after a click.
+  const onChangeAtFocus = useRef(onChange);
 
   // Von außen gesetzte Werte übernehmen, solange nicht getippt wird
   // (Muster „State beim Props-Wechsel anpassen“ – ohne Effekt).
@@ -45,12 +48,12 @@ export function NumberInput({
     setEditing(false);
     const parsed = parseFloat(text);
     if (text.trim() === '' || !Number.isFinite(parsed)) {
-      setText(String(value)); // leeres Feld → letzter gültiger Wert
+      setText(String(syncedValue));
       return;
     }
     const clamped = clamp(parsed);
     setText(String(clamped));
-    if (clamped !== value) onChange(clamped);
+    if (clamped !== syncedValue) onChangeAtFocus.current(clamped);
   };
 
   return (
@@ -61,7 +64,7 @@ export function NumberInput({
       min={min} max={max} step={step}
       disabled={disabled}
       title={title}
-      onFocus={() => setEditing(true)}
+      onFocus={() => { setEditing(true); onChangeAtFocus.current = onChange; }}
       onChange={e => {
         const raw = e.target.value;
         setText(raw);

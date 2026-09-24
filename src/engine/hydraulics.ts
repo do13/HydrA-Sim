@@ -120,7 +120,16 @@ export function thermostatPos(data: RadiatorData, roomTemp: number): number {
 // ── Tree model ────────────────────────────────────────────────────────────────
 
 interface LeafNode { kind: 'leaf'; nodeId: string; R_valve: number; }
-interface JunctionNode { kind: 'junction'; nodeId: string; zetaValue: number; branches: Branch[]; }
+interface JunctionNode {
+  kind: 'junction';
+  nodeId: string;
+  zetaValue: number;
+  kvsR: number;           // Pa/(m³/s)² — quadratic kVs resistance (0 = inactive)
+  staticPressurePa: number; // Pa — constant pressure loss (0 = inactive)
+  R_parallel: number;     // pre-computed parallel resistance of branches
+  R_self: number;         // R_zeta + kvsR
+  branches: Branch[];
+}
 interface Branch {
   edgeId: string;
   R_pipe: number;
@@ -132,14 +141,14 @@ function branchR(b: Branch): number { return b.R_pipe + nodeR(b.downstream); }
 
 function nodeR(n: LeafNode | JunctionNode): number {
   if (n.kind === 'leaf') return n.R_valve;
-  if (n.branches.length === 0) return 1e30; // dead end
-  // Parallel: 1/√R_total = Σ(1/√R_i)
-  const c = 1 / n.branches.reduce((sum, b) => sum + 1 / Math.sqrt(branchR(b)), 0);
-  const R_parallel = c * c;
-  // Add junction's own zeta-value contribution: R_zeta = ζ · ρ / (2A²)
-  // Using a mean pipe area estimate for the junction
-  const R_zeta = n.zetaValue > 0 ? n.zetaValue * WATER_DENSITY / 1000 : 0;
-  return R_parallel + R_zeta;
+  return n.R_parallel + n.R_self; // both precomputed in buildSubtree
+}
+
+/** Compute the parallel resistance of a set of branches (bottom-up, branches already built). */
+function parallelR(branches: Branch[]): number {
+  if (branches.length === 0) return 1e30;
+  const c = 1 / branches.reduce((sum, b) => sum + 1 / Math.sqrt(branchR(b)), 0);
+  return c * c;
 }
 
 /** Kontext für den Aufbau des Kunden-Baums (Kantenauswahl kommt aus der Topologie). */
@@ -188,7 +197,19 @@ function buildSubtree(
         branches.push({ edgeId: e.id, R_pipe: pipeR(pd, ctx.railOf(e.id)), capWh: pipeCapWh(pd, ctx.railOf(e.id)), downstream: d });
       }
     }
-    return { kind: 'junction', nodeId, zetaValue: teeData.zetaValue ?? 0, branches };
+    const mode = (teeData.pressureLossMode as string | undefined) ?? 'zeta';
+    const zetaValue = (teeData.zetaValue as number | undefined) ?? 0;
+    const D_mm = (teeData.pipeInnerDiameterMm as number | undefined) ?? 20;
+    const A_junc = Math.PI * ((D_mm / 2) / 1000) ** 2; // m²
+    const R_zeta = zetaValue > 0 ? zetaValue * WATER_DENSITY / (2 * A_junc * A_junc) : 0;
+    const kvsJunction = teeData.kvsJunction as number | undefined;
+    const kvsR = (mode === 'kvs' && kvsJunction && kvsJunction > 0)
+      ? 1e5 / Math.pow(kvsJunction / 3600, 2)
+      : 0;
+    const staticPressurePa = mode === 'static' ? ((teeData.staticPressureLossPa as number | undefined) ?? 0) : 0;
+    const R_self = R_zeta + kvsR;
+    const R_parallel = parallelR(branches);
+    return { kind: 'junction', nodeId, zetaValue, kvsR, staticPressurePa, R_parallel, R_self, branches };
   }
   // buffer (series-return): durchströmtes Gerät – nur bei Fehlverdrahtung im Vorlauf
   if (node.type === 'buffer' && (node.data as BufferData).topology === 'series-return') {
@@ -202,7 +223,8 @@ function buildSubtree(
       }
     }
     // Als Junction ohne eigenen Zeta-Beitrag behandeln (Durchlauf)
-    return { kind: 'junction', nodeId, zetaValue: 0, branches };
+    const R_parallel_buf = parallelR(branches);
+    return { kind: 'junction', nodeId, zetaValue: 0, kvsR: 0, staticPressurePa: 0, R_parallel: R_parallel_buf, R_self: 0, branches };
   }
   return null;
 }
@@ -352,7 +374,16 @@ function distributeNode(
     return;
   }
   for (const branch of node.branches) {
-    distribute(branch, availDp, s, accCap);
+    // Compute available Δp for branches after the junction's own losses.
+    // kvsR is already in nodeR → Q² = availDp / (R_parallel + R_self)
+    // Δp for branches = R_parallel × Q² − staticPressurePa
+    let dpForBranches = availDp;
+    if (node.R_self !== 0 || node.staticPressurePa !== 0) {
+      const R_total = node.R_parallel + node.R_self;
+      const Q_sq = R_total > 0 ? availDp / R_total : 0;
+      dpForBranches = Math.max(0, node.R_parallel * Q_sq - node.staticPressurePa);
+    }
+    distribute(branch, dpForBranches, s, accCap);
   }
 }
 

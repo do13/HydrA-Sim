@@ -1043,7 +1043,17 @@ function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<P
 }
 
 function TeePanel({ data, onUpdate }: { data: TeeData; onUpdate: (p: Record<string, unknown>) => void }) {
+  const mode = data.pressureLossMode ?? 'zeta';
   const currentZeta = data.zetaValue ?? 0;
+  const currentKvs = data.kvsJunction ?? 1.0;
+  const currentStaticMbar = data.staticPressureLossPa ? data.staticPressureLossPa / 100 : 0;
+
+  // Local state for the pair-to-kVs helper (Q + Δp → kVs)
+  const [pairQ, setPairQ] = useState(0.5);   // m³/h
+  const [pairDp, setPairDp] = useState(50);  // mBar
+
+  const computedKvs = pairDp > 0 ? pairQ / Math.sqrt(pairDp / 1000) : 0;
+
   return (
     <>
       <Section title="Bezeichnung & Beschreibung">
@@ -1051,33 +1061,95 @@ function TeePanel({ data, onUpdate }: { data: TeeData; onUpdate: (p: Record<stri
           <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
         </Field>
         <Field label="Beschreibung">
-          <TextareaInput 
-            value={data.description || ''} 
-            onChange={v => onUpdate({ description: v || undefined })} 
+          <TextareaInput
+            value={data.description || ''}
+            onChange={v => onUpdate({ description: v || undefined })}
             placeholder="Optional: Beschreibung dieses T-Stücks"
           />
         </Field>
       </Section>
       <Section title="T-Stück / Junction">
-        <Field label="Zeta-Wert (ζ)">
-          <div className="flex items-center gap-1">
-            <NumInput value={currentZeta} onChange={v => onUpdate({ zetaValue: v })} min={0} max={100} step={0.1} />
-            <span className="text-xs text-gray-400 shrink-0 w-8 text-right">{currentZeta.toFixed(2)}</span>
-          </div>
-        </Field>
-      <div className="flex flex-wrap gap-1 mt-1.5">
-        {ZETA_ADDABLES.map(tpl => (
-          <button
-            key={tpl.label}
-            onClick={() => onUpdate({ zetaValue: addZetaTemplate(currentZeta, tpl.value) })}
-            className="nodrag text-xs px-2 py-0.5 rounded border border-cyan-300 text-cyan-700 hover:bg-cyan-50 active:bg-cyan-100 transition-colors"
-            title={`+${tpl.value}`}
+        <Field label="Druckverlust-Modell">
+          <select
+            value={mode}
+            onChange={e => onUpdate({ pressureLossMode: e.target.value })}
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm"
           >
-            +{tpl.label}
-          </button>
-        ))}
-      </div>
-      <p className="text-xs text-gray-400 pt-2">Lokaler Widerstandsbeiwert für Druckabfall-Berechnung</p>
+            <option value="zeta">Zeta-Wert (ζ)</option>
+            <option value="kvs">kVs-Wert</option>
+            <option value="static">Statisch (mBar)</option>
+          </select>
+        </Field>
+
+        {mode === 'zeta' && (
+          <>
+            <Field label="Rohrdurchmesser (Anschluss)">
+              <NumInput value={data.pipeInnerDiameterMm ?? 20} onChange={v => onUpdate({ pipeInnerDiameterMm: v })} min={5} max={200} step={1} unit="mm" />
+            </Field>
+            <Field label="Zeta-Wert (ζ)">
+              <div className="flex items-center gap-1">
+                <NumInput value={currentZeta} onChange={v => onUpdate({ zetaValue: v })} min={0} max={100} step={0.1} />
+                <span className="text-xs text-gray-400 shrink-0 w-8 text-right">{currentZeta.toFixed(2)}</span>
+              </div>
+            </Field>
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {ZETA_ADDABLES.map(tpl => (
+                <button
+                  key={tpl.label}
+                  onClick={() => onUpdate({ zetaValue: addZetaTemplate(currentZeta, tpl.value) })}
+                  className="nodrag text-xs px-2 py-0.5 rounded border border-cyan-300 text-cyan-700 hover:bg-cyan-50 active:bg-cyan-100 transition-colors"
+                  title={`+${tpl.value}`}
+                >
+                  +{tpl.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-gray-400 pt-2">Lokaler Widerstandsbeiwert für Druckabfall-Berechnung</p>
+          </>
+        )}
+
+        {mode === 'kvs' && (
+          <>
+            <Field label="kVs-Wert">
+              <NumInput value={currentKvs} onChange={v => onUpdate({ kvsJunction: v })} min={0.01} max={100} step={0.1} unit="m³/h" />
+            </Field>
+            <p className="text-xs text-gray-400">Δp = (Q / kVs)² · 1 bar</p>
+            <div className="mt-2 p-2 bg-gray-50 rounded border border-gray-200">
+              <p className="text-xs font-medium text-gray-500 mb-1.5">Umrechnung aus Wertepaar</p>
+              <Field label="Durchfluss">
+                <NumInput value={pairQ} onChange={setPairQ} min={0.01} max={100} step={0.1} unit="m³/h" />
+              </Field>
+              <Field label="Druckverlust">
+                <NumInput value={pairDp} onChange={setPairDp} min={1} max={5000} step={5} unit={MBAR} />
+              </Field>
+              <div className="flex items-center justify-between mt-1.5">
+                <span className="text-xs text-gray-500">
+                  kVs = {computedKvs > 0 ? computedKvs.toFixed(3) : '–'} m³/h
+                </span>
+                <button
+                  onClick={() => { if (computedKvs > 0) onUpdate({ kvsJunction: Math.round(computedKvs * 1000) / 1000 }); }}
+                  disabled={computedKvs <= 0}
+                  className="nodrag text-xs px-2 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50 active:bg-blue-100 disabled:opacity-40 transition-colors"
+                >
+                  Übernehmen
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {mode === 'static' && (
+          <>
+            <Field label="Druckverlust">
+              <NumInput
+                value={currentStaticMbar}
+                onChange={v => onUpdate({ staticPressureLossPa: v * 100 })}
+                min={0} max={5000} step={5} unit={MBAR}
+              />
+            </Field>
+            <p className="text-xs text-gray-400">Konstanter Druckverlust, unabhängig vom Volumenstrom</p>
+          </>
+        )}
       </Section>
     </>
   );

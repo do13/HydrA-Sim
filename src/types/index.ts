@@ -23,6 +23,14 @@ export type TeeData = Record<string, unknown> & {
   label: string;
   description?: string; // optional description shown in properties panel
   zetaValue?: number; // local resistance coefficient (dimensionless)
+  /** Active pressure-loss model. Defaults to 'zeta' when absent. */
+  pressureLossMode?: 'zeta' | 'kvs' | 'static';
+  /** kVs value [m³/h] used in 'kvs' mode. */
+  kvsJunction?: number;
+  /** Constant pressure loss [Pa] used in 'static' mode. */
+  staticPressureLossPa?: number;
+  /** Inner pipe diameter at the junction [mm], used for ζ-based pressure loss. Default 20 mm. */
+  pipeInnerDiameterMm?: number;
 };
 
 export type RadiatorData = Record<string, unknown> & {
