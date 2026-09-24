@@ -4,10 +4,12 @@ import type { RadiatorNodeT, HydraNode, RadiatorData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
 import { formatPressure } from '../../utils/units';
+import { computeEquilibriumRoomTemp } from '../../engine/thermodynamics';
 
 export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
   // effectiveHydraulics already reflects the timeline point when one is selected
-  const hydRad = useHydraulics()?.radiatorFlows.find(r => r.nodeId === id);
+  const hydResult = useHydraulics();
+  const hydRad = hydResult?.radiatorFlows.find(r => r.nodeId === id);
   // simRad carries simulation-only fields: room temperature and valve position
   const simRad = useTimeline().point?.radiators.find(r => r.nodeId === id);
 
@@ -64,6 +66,23 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
             )}
             {hydRad.heatW !== undefined && (
               <div className="text-green-700 font-medium">{hydRad.heatW.toFixed(0)} W</div>
+            )}
+            {/* Steady-state room temperature via EN 442 equilibrium: P_heat(T_room) = UA × (T_room − T_outside) */}
+            {hydRad.heatW != null && hydResult?.outsideTemp != null && hydResult.supplyTempUsed != null
+             && hydRad.flowM3h > 0 && data.roomHeatLoss > 0 && !simRad && (
+              <div
+                className="text-purple-600"
+                title="Gleichgewichtstemperatur (stationär): Heizleistung = Wärmeverlust des Raums"
+              >
+                T∞ {computeEquilibriumRoomTemp(
+                  hydRad.flowM3h,
+                  hydResult.supplyTempUsed,
+                  hydResult.outsideTemp,
+                  data.nominalPower,
+                  data.roomHeatLoss,
+                  data.exponent,
+                ).toFixed(1)} °C
+              </div>
             )}
             {hydRad.returnTemp !== undefined && (
               <div className="text-amber-600">RL {hydRad.returnTemp.toFixed(1)} °C</div>

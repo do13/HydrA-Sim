@@ -407,32 +407,31 @@ function RadiatorPanel({
   // unterbrechbar nach. Ohne diese Trennung blockierte der Recharts-Render
   // (41 Punkte × Bisection + SVG-Aufbau) genau die Rückmeldung auf den Klick.
   const curveInputs = useMemo(
-    () => ({ T_VL, T_room, nominalPower: data.nominalPower }),
-    [T_VL, T_room, data.nominalPower]
+    () => ({ T_VL, T_room, nominalPower: data.nominalPower, exponent: data.exponent ?? 1.3 }),
+    [T_VL, T_room, data.nominalPower, data.exponent]
   );
   const curveIn = useDeferredValue(curveInputs);
 
   // Q(flow) und T_RL(flow), berechnet aus den aufgeschobenen Kurvenparametern.
   const { curveData, Q_current, T_RL_current } = useMemo(() => {
-    const { T_VL: tvl, T_room: troom, nominalPower } = curveIn;
+    const { T_VL: tvl, T_room: troom, nominalPower, exponent } = curveIn;
     if (!(tvl > troom + 2)) {
       return { curveData: [] as CurvePoint[], Q_current: undefined as number | undefined, T_RL_current: undefined as number | undefined };
     }
     const steps = 40;
     const curveData: CurvePoint[] = Array.from({ length: steps + 1 }, (_, i) => {
-      const flow = 0.01 + (0.5 * i) / steps; // 0.01 to 0.5 m³/h
-      const result = computeRadiatorHeat(flow, tvl, troom, nominalPower);
+      const flow = 0.01 + (0.5 * i) / steps;
+      const result = computeRadiatorHeat(flow, tvl, troom, nominalPower, exponent);
       return {
         flow: Math.round(flow * 100) / 100,
         Q: Math.round(result.heatW),
         T_RL: Math.round(result.returnTemp * 10) / 10,
       };
     });
-    // Betriebspunkt konsistent aus derselben Temperaturbasis
     let Q_current: number | undefined;
     let T_RL_current: number | undefined;
     if (flowM3h_current !== undefined) {
-      const result = computeRadiatorHeat(flowM3h_current, tvl, troom, nominalPower);
+      const result = computeRadiatorHeat(flowM3h_current, tvl, troom, nominalPower, exponent);
       Q_current = Math.round(result.heatW);
       T_RL_current = Math.round(result.returnTemp * 10) / 10;
     }
@@ -459,6 +458,9 @@ function RadiatorPanel({
         </Field>
         <Field label="Ventil kVs">
           <NumInput value={data.kVs} onChange={v => onUpdate({ kVs: v })} min={0.01} max={5} step={0.01} unit="m³/h" />
+        </Field>
+        <Field label="Exponent n (EN 442)">
+          <NumInput value={data.exponent ?? 1.3} onChange={v => onUpdate({ exponent: v })} min={1.0} max={2.0} step={0.05} />
         </Field>
       </Section>
       <Section title="Thermostatventil">
@@ -1178,12 +1180,14 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         )}
         {selectedNode?.type === 'pump' && (
           <PumpPanel
+            key={selectedNode.id}
             data={selectedNode.data as PumpData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}
         {selectedNode?.type === 'radiator' && (
           <RadiatorPanel
+            key={selectedNode.id}
             nodeId={selectedNode.id}
             data={selectedNode.data as RadiatorData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
@@ -1194,24 +1198,28 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         )}
         {selectedNode?.type === 'tee' && (
           <TeePanel
+            key={selectedNode.id}
             data={selectedNode.data as TeeData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}
         {selectedNode?.type === 'buffer-source' && (
           <BufferSourcePanel
+            key={selectedNode.id}
             data={selectedNode.data as BufferSourceData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}
         {selectedNode?.type === 'buffer' && (
           <BufferPanel
+            key={selectedNode.id}
             data={selectedNode.data as BufferData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}
         {selectedNode?.type === 'heat-generator' && (
           <HeatGeneratorPanel
+            key={selectedNode.id}
             nodeId={selectedNode.id}
             data={selectedNode.data as HeatGeneratorData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
@@ -1220,12 +1228,14 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         )}
         {selectedNode?.type === 'flow-bypass' && (
           <FlowBypassPanel
+            key={selectedNode.id}
             data={selectedNode.data as FlowBypassData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}
         {selectedEdge && (
           <PipePanel
+            key={selectedEdge.id}
             data={selectedEdge.data as PipeData}
             onUpdate={p => onUpdateEdge(selectedEdge.id, p)}
           />

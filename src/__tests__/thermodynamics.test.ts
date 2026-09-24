@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeRadiatorHeat } from '../engine/thermodynamics';
+import { computeRadiatorHeat, computeEquilibriumRoomTemp } from '../engine/thermodynamics';
 
 // Norm conditions: 75/65/20 °C → Δt_log = 49.83 K
 // Required flow for T_RL = 65: Q = Q_norm / (ρ·cp·ΔT) = 1000 / (975·4180·10) = 2.453e-5 m³/s = 0.0883 m³/h
@@ -63,5 +63,85 @@ describe('computeRadiatorHeat – EN 442', () => {
     for (let i = 1; i < heats.length; i++) {
       expect(heats[i]).toBeGreaterThanOrEqual(heats[i - 1]);
     }
+  });
+});
+
+describe('computeRadiatorHeat – Heizflächenexponent n', () => {
+  it('defaults to the standard exponent n = 1.3', () => {
+    const withDefault = computeRadiatorHeat(0.15, 60, 20, 1500);
+    const withExplicit = computeRadiatorHeat(0.15, 60, 20, 1500, 1.3);
+    expect(withDefault.heatW).toBe(withExplicit.heatW);
+    expect(withDefault.returnTemp).toBe(withExplicit.returnTemp);
+  });
+
+  it('keeps the nominal point (75/65/20) nearly independent of n', () => {
+    // At norm conditions Δt_log = 49.83 K ⇒ (Δt/Δt_norm)^n = 1 for every n
+    for (const n of [1.1, 1.3, 1.5]) {
+      const { heatW } = computeRadiatorHeat(0.0883, 75, 20, 1000, n);
+      expect(heatW).toBeGreaterThan(0.9 * 1000);
+      expect(heatW).toBeLessThan(1.1 * 1000);
+    }
+  });
+
+  it('lower n yields higher heat output below norm conditions', () => {
+    // Supply 60 °C ⇒ Δt_log < 49.83 K, where a flatter curve delivers more
+    const args = [0.15, 60, 20, 1500] as const;
+    const q10 = computeRadiatorHeat(...args, 1.0).heatW;
+    const q13 = computeRadiatorHeat(...args, 1.3).heatW;
+    const q16 = computeRadiatorHeat(...args, 1.6).heatW;
+    expect(q10).toBeGreaterThan(q13);
+    expect(q13).toBeGreaterThan(q16);
+  });
+});
+
+describe('computeEquilibriumRoomTemp – Gleichgewichtstemperatur', () => {
+  const condition = {
+    flowM3h: 0.15, supplyTemp: 55, outsideTemp: -10,
+    nominalPower: 1500, roomHeatLoss: 60, // W/K
+  };
+
+  it('is the temperature where heat output equals room heat loss', () => {
+    const { flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
+    const tEq = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    const heatAtEq = computeRadiatorHeat(flowM3h, supplyTemp, tEq, nominalPower).heatW;
+    const lossAtEq = roomHeatLoss * (tEq - outsideTemp);
+    expect(heatAtEq).toBeCloseTo(lossAtEq, -1); // within ~5 W
+    // Below the equilibrium the radiator wins, above it the room cools down
+    const heatBelow = computeRadiatorHeat(flowM3h, supplyTemp, tEq - 2, nominalPower).heatW;
+    const heatAbove = computeRadiatorHeat(flowM3h, supplyTemp, tEq + 2, nominalPower).heatW;
+    expect(heatBelow - roomHeatLoss * (tEq - 2 - outsideTemp)).toBeGreaterThan(0);
+    expect(heatAbove - roomHeatLoss * (tEq + 2 - outsideTemp)).toBeLessThan(0);
+  });
+
+  it('lies between outside temperature and supply temperature', () => {
+    const { flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
+    const tEq = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    expect(tEq).toBeGreaterThan(outsideTemp);
+    expect(tEq).toBeLessThan(supplyTemp);
+  });
+
+  it('rises with increasing flow', () => {
+    const { supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
+    const low = computeEquilibriumRoomTemp(0.02, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    const mid = computeEquilibriumRoomTemp(0.08, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    const high = computeEquilibriumRoomTemp(0.4, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    expect(mid).toBeGreaterThan(low);
+    expect(high).toBeGreaterThan(mid);
+  });
+
+  it('falls with a higher radiator exponent (less output at reduced temperatures)', () => {
+    const { flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
+    const tFlat = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss, 1.0);
+    const tStd = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss, 1.3);
+    const tSteep = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss, 2.0);
+    expect(tStd).toBeLessThan(tFlat);
+    expect(tSteep).toBeLessThan(tStd);
+    expect(tFlat - tSteep).toBeGreaterThan(0.5);
+  });
+
+  it('returns outside temperature without heat loss or without flow', () => {
+    const { flowM3h, supplyTemp, outsideTemp, nominalPower } = condition;
+    expect(computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, 0)).toBe(outsideTemp);
+    expect(computeEquilibriumRoomTemp(0, supplyTemp, outsideTemp, nominalPower, 60)).toBe(outsideTemp);
   });
 });

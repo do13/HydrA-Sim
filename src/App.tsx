@@ -49,6 +49,7 @@ import {
   type SourceData,
   type BufferSourceData,
   type BufferData,
+  type KvsSnapshot,
 } from './types';
 
 const nodeTypes = {
@@ -165,15 +166,27 @@ function FlowApp() {
     const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
     setNodes(migrated.nodes);
     setEdges(migrated.edges);
-    if (net.globalParams) setGlobalParams(prev => ({
-      ...prev,
-      ...net.globalParams,
-      designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
-      kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
-      kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
-      kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
-      externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
-    }));
+    if (net.globalParams) setGlobalParams(prev => {
+      // Build a "Basis" snapshot from the loaded network's radiator kVs values
+      const basisValues: Record<string, number> = {};
+      for (const node of migrated.nodes) {
+        if (node.type === 'radiator') basisValues[node.id] = (node.data as RadiatorData).kVs;
+      }
+      const basisSnapshot: KvsSnapshot = { id: 'kvs-basis', name: 'Basis (geladen)', values: basisValues };
+      // Keep user's custom snapshots (excluding any previous Basis), add the new Basis
+      const userSnapshots = (prev.kvsSnapshots ?? []).filter(s => s.id !== 'kvs-basis');
+      const loadedSnapshots = (net.globalParams.kvsSnapshots ?? []).filter(s => s.id !== 'kvs-basis');
+      return {
+        ...prev,
+        ...net.globalParams,
+        designSupplyTemp: net.globalParams.designSupplyTemp ?? prev.designSupplyTemp,
+        kvsMaxDpRadiator: net.globalParams.kvsMaxDpRadiator ?? prev.kvsMaxDpRadiator,
+        kvsMaxFlowRadiator: net.globalParams.kvsMaxFlowRadiator ?? prev.kvsMaxFlowRadiator,
+        kvsMinSpread: net.globalParams.kvsMinSpread ?? prev.kvsMinSpread,
+        externalHeatSources: net.globalParams.externalHeatSources ?? prev.externalHeatSources,
+        kvsSnapshots: [basisSnapshot, ...loadedSnapshots, ...userSnapshots],
+      };
+    });
     if (net.name?.trim()) setProjectName(net.name.trim());
     // Ergebnisse gehören zum vorherigen Netz
     setSimResult(null); setSimBalance(null); setSimTruncated(false); setSelectedTimeIdx(null);
@@ -204,9 +217,26 @@ function FlowApp() {
     const genPumpMode = (genNode?.data as any)?.pumpMode as string | undefined;
     const isGenPressureMode = genPumpMode === 'constant-pressure' || genPumpMode === 'proportional-pressure';
     const generatorFlow = (genNode && !isGenPressureMode) ? ((genNode.data as any).pumpConstantFlow ?? 0.5) : undefined;
-    setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp, generatorFlow }));
+    setHydraulicResult({ ...solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp, generatorFlow }), outsideTemp: globalParams.outsideTemp, supplyTempUsed: supplyTemp });
     setShowHydraulicsReport(true);
-  }, [nodes, edges, globalParams.designSupplyTemp]);
+  }, [nodes, edges, globalParams.designSupplyTemp, globalParams.outsideTemp]);
+
+  const handleCreateKvsSnapshot = useCallback((name: string) => {
+    const values: Record<string, number> = {};
+    for (const node of nodes) {
+      if (node.type === 'radiator') values[node.id] = (node.data as RadiatorData).kVs;
+    }
+    const snapshot: KvsSnapshot = { id: `kvs-${Date.now()}`, name, values };
+    setGlobalParams(prev => ({ ...prev, kvsSnapshots: [...(prev.kvsSnapshots ?? []), snapshot] }));
+  }, [nodes]);
+
+  const handleApplyKvsSnapshot = useCallback((values: Record<string, number>) => {
+    setNodes(prev => prev.map(node =>
+      node.type === 'radiator' && values[node.id] != null
+        ? { ...node, data: { ...node.data, kVs: values[node.id] } }
+        : node
+    ));
+  }, [setNodes]);
 
   // Auto-Solve nur bei **relevanten** Netzänderungen anstoßen.
   // Eine reine Auswahländerung soll keinen Abgleich auslösen: sonst rendert die
@@ -354,20 +384,20 @@ function FlowApp() {
     const { kvsMaxDpRadiator, kvsMaxFlowRadiator, kvsMinSpread } = globalParams;
 
     // Find flow [m³/h] that produces a target heat output at given conditions (bisection)
-    const flowForHeat = (heatTarget: number, T_VL: number, T_room: number, P_nom: number): number => {
+    const flowForHeat = (heatTarget: number, T_VL: number, T_room: number, P_nom: number, exponent?: number): number => {
       if (heatTarget <= 0) return 0;
       let lo = 0, hi = 50;
       for (let i = 0; i < 60; i++) {
         const mid = (lo + hi) / 2;
-        if (computeRadiatorHeat(mid, T_VL, T_room, P_nom).heatW < heatTarget) lo = mid; else hi = mid;
+        if (computeRadiatorHeat(mid, T_VL, T_room, P_nom, exponent).heatW < heatTarget) lo = mid; else hi = mid;
         if (hi - lo < 1e-6) break;
       }
       return (lo + hi) / 2;
     };
 
     // Find max flow [m³/h] where spread (T_VL - T_RL) equals minSpread (bisection)
-    const flowForMinSpread = (minSpread: number, T_VL: number, T_room: number, P_nom: number): number => {
-      const spread = (flow: number) => T_VL - computeRadiatorHeat(flow, T_VL, T_room, P_nom).returnTemp;
+    const flowForMinSpread = (minSpread: number, T_VL: number, T_room: number, P_nom: number, exponent?: number): number => {
+      const spread = (flow: number) => T_VL - computeRadiatorHeat(flow, T_VL, T_room, P_nom, exponent).returnTemp;
       if (spread(1e-4) <= minSpread) return 1e-4;
       let lo = 1e-4, hi = 50;
       for (let i = 0; i < 60; i++) {
@@ -389,7 +419,7 @@ function FlowApp() {
       if (Q_req <= 0) return n;
 
       // Flow required at 50%-open valve to deliver Q_req at design steady state
-      const flow_req = flowForHeat(Q_req, supplyTemp, d.targetTemp, d.nominalPower);
+      const flow_req = flowForHeat(Q_req, supplyTemp, d.targetTemp, d.nominalPower, d.exponent as number | undefined);
       const sqrtDp = Math.sqrt(dpAvail / 1e5); // sqrt(dp [bar])
 
       // Nominal kVs: at pos=0.5, kVs = flow_req / (0.5 * sqrt(dp))
@@ -402,7 +432,7 @@ function FlowApp() {
       const kVs_maxFlow = kvsMaxFlowRadiator / sqrtDp;
 
       // Upper bound from min spread: at 100% open, spread ≥ kvsMinSpread
-      const flow_minSpread = flowForMinSpread(kvsMinSpread, supplyTemp, d.targetTemp, d.nominalPower);
+      const flow_minSpread = flowForMinSpread(kvsMinSpread, supplyTemp, d.targetTemp, d.nominalPower, d.exponent as number | undefined);
       const kVs_maxSpread = flow_minSpread / sqrtDp;
 
       const kVs_max = Math.min(kVs_maxFlow, kVs_maxSpread);
@@ -432,7 +462,15 @@ function FlowApp() {
             nodes.filter(n => n.type === 'radiator')
               .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
           );
-          setHydraulicResult(solveHydraulics(nodes, edges, radiatorTemps));
+          const legBuf = nodes.find(n => n.type === 'buffer-source');
+          const newBuf = nodes.find(n => n.type === 'buffer');
+          const src = nodes.find(n => n.type === 'source');
+          const initSupplyTemp = legBuf
+            ? (legBuf.data as BufferSourceData).bufferInitTemp
+            : newBuf
+            ? (newBuf.data as BufferData).bufferInitTemp
+            : ((src?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70);
+          setHydraulicResult({ ...solveHydraulics(nodes, edges, radiatorTemps), outsideTemp: globalParams.outsideTemp, supplyTempUsed: initSupplyTemp });
         }
       }
       setSimRunning(false);
@@ -475,7 +513,13 @@ function FlowApp() {
   // When a timeline point is selected, override HydraulicsContext so ALL nodes/edges
   // automatically see the hydraulic state at that simulation step.
   const effectiveHydraulics = useMemo((): HydraulicResult | null => {
-    if (selectedTimeIdx === null || !simResult) return hydraulicResult;
+    // Außentemperatur wird live aus den globalen Parametern übernommen: sie
+    // verändert nur die Gleichgewichtstemperatur (T∞), nicht die Hydraulik,
+    // deshalb genügt hier ein Nachführen statt eines erneuten Abgleichs.
+    if (selectedTimeIdx === null || !simResult) {
+      if (!hydraulicResult || hydraulicResult.outsideTemp === globalParams.outsideTemp) return hydraulicResult;
+      return { ...hydraulicResult, outsideTemp: globalParams.outsideTemp };
+    }
     const dp = simResult[selectedTimeIdx];
     if (!dp?.hydraulic) return hydraulicResult;
     const radiatorFlows: RadiatorFlow[] = dp.radiators.map(r => ({
@@ -493,10 +537,13 @@ function FlowApp() {
       edgePressureDrops: new Map(Object.entries(dp.hydraulic.edgePressureDrops)),
       nodePressures: new Map(Object.entries(dp.hydraulic.nodePressures)),
       nodeReturnTemps: new Map(Object.entries(dp.hydraulic.nodeReturnTemps)),
+      junctionPressureLosses: new Map(),
+      outsideTemp: globalParams.outsideTemp,
+      supplyTempUsed: hydraulicResult?.supplyTempUsed,
       totalFlowM3h: dp.totalFlowM3h,
       pumpPressurePa: dp.hydraulic.pumpPressurePa,
     };
-  }, [selectedTimeIdx, simResult, hydraulicResult]);
+  }, [selectedTimeIdx, simResult, hydraulicResult, globalParams.outsideTemp]);
 
   // Kontextwert nur bei echter Auswahländerung neu erzeugen (sonst rendern alle
   // Knoten bei jedem Ziehen eines Knotens neu).
@@ -615,6 +662,8 @@ function FlowApp() {
             onUpdateGlobal={p => setGlobalParams(prev => ({ ...prev, ...p }))}
             onComputeKvs={handleComputeKvs}
             onGenerateShareLink={handleGenerateShareLink}
+            onCreateKvsSnapshot={handleCreateKvsSnapshot}
+            onApplyKvsSnapshot={handleApplyKvsSnapshot}
           />
 
           <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop} onPointerDownCapture={handleSelectOnPointerDown}>

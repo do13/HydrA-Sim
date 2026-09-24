@@ -20,6 +20,8 @@ interface ToolbarProps {
   onUpdateGlobal: (partial: Partial<GlobalParams>) => void;
   onComputeKvs: () => void;
   onGenerateShareLink: () => void;
+  onCreateKvsSnapshot: (name: string) => void;
+  onApplyKvsSnapshot: (values: Record<string, number>) => void;
 }
 
 function NumField({
@@ -42,8 +44,26 @@ function NumField({
   );
 }
 
-export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerateShareLink }: ToolbarProps) {
+export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerateShareLink, onCreateKvsSnapshot, onApplyKvsSnapshot }: ToolbarProps) {
   const [showHeatModal, setShowHeatModal] = useState(false);
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState('');
+  const [newSnapshotName, setNewSnapshotName] = useState('');
+
+  const snapshots = globalParams.kvsSnapshots ?? [];
+  const selectedSnapshot = snapshots.find(s => s.id === selectedSnapshotId) ?? null;
+
+  const handleCreate = () => {
+    const name = newSnapshotName.trim();
+    if (!name) return;
+    onCreateKvsSnapshot(name);
+    setNewSnapshotName('');
+  };
+
+  const handleDelete = () => {
+    if (!selectedSnapshotId) return;
+    onUpdateGlobal({ kvsSnapshots: snapshots.filter(s => s.id !== selectedSnapshotId) });
+    setSelectedSnapshotId('');
+  };
 
   const onDragStart = (e: React.DragEvent, kind: HydraNodeKind) => {
     e.dataTransfer.setData('application/hydra-node', kind);
@@ -151,6 +171,66 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
         <p className="text-xs text-gray-500">
           {globalParams.externalHeatSources.length} Quelle{globalParams.externalHeatSources.length !== 1 ? 'n' : ''}
         </p>
+      </div>
+
+      <div className="border-t border-gray-200 mt-1 pt-3 space-y-2">
+        <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">kVs-Snapshots</h3>
+        <p className="text-xs text-gray-400 -mt-1">Mehrere kVs-Zustände speichern</p>
+
+        {/* Existing snapshots */}
+        <div className="flex gap-1">
+          <select
+            value={selectedSnapshotId}
+            onChange={e => setSelectedSnapshotId(e.target.value)}
+            className="nodrag flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-xs"
+          >
+            <option value="">— Snapshot wählen —</option>
+            {snapshots.map(s => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </div>
+        <div className="flex gap-1">
+          <button
+            onClick={() => selectedSnapshot && onApplyKvsSnapshot(selectedSnapshot.values)}
+            disabled={!selectedSnapshot}
+            className="nodrag flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white font-semibold py-1 rounded text-xs transition-colors"
+            title="Gespeicherte kVs-Werte auf alle Heizkörper laden"
+          >
+            ↓ Laden
+          </button>
+          <button
+            onClick={handleDelete}
+            disabled={!selectedSnapshot}
+            className="nodrag px-2 bg-red-100 hover:bg-red-200 disabled:opacity-40 text-red-700 font-semibold py-1 rounded text-xs transition-colors"
+            title="Gewählten Snapshot löschen"
+          >
+            🗑
+          </button>
+        </div>
+
+        {/* Create new snapshot */}
+        <div className="flex gap-1">
+          <input
+            type="text"
+            value={newSnapshotName}
+            onChange={e => setNewSnapshotName(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') handleCreate(); }}
+            placeholder="Name des Snapshots"
+            className="nodrag flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-xs"
+          />
+          <button
+            onClick={handleCreate}
+            disabled={!newSnapshotName.trim()}
+            className="nodrag px-2 bg-violet-500 hover:bg-violet-400 disabled:opacity-40 text-white font-semibold py-1 rounded text-xs transition-colors"
+            title="Aktuellen kVs-Zustand als Snapshot speichern"
+          >
+            ↑
+          </button>
+        </div>
+        {snapshots.length > 0 && (
+          <p className="text-xs text-gray-400">{snapshots.length} Snapshot{snapshots.length !== 1 ? 's' : ''}</p>
+        )}
       </div>
 
       <div className="border-t border-gray-200 mt-1 pt-3 space-y-2.5">

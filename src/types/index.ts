@@ -38,6 +38,7 @@ export type RadiatorData = Record<string, unknown> & {
   description?: string; // optional description shown in properties panel
   nominalPower: number; // W at 75/65/20 °C
   kVs: number; // m³/h (fully open valve)
+  exponent?: number; // EN 442 exponent, default 1.3
   targetTemp: number; // °C, 12–28
   proportionalBand: number; // K, 1–5
   roomStartTemp: number; // °C
@@ -216,6 +217,14 @@ export type PipeEdgeData = Edge<PipeData>;
 export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator' | 'buffer-source'
                            | 'heat-generator' | 'buffer' | 'flow-bypass';
 
+/** Named snapshot of all radiator kVs values in a project. */
+export type KvsSnapshot = {
+  id: string;
+  name: string;
+  /** Map from radiator nodeId → kVs [m³/h]. */
+  values: Record<string, number>;
+};
+
 export interface GlobalParams {
   outsideTemp: number; // °C
   simDuration: number; // seconds
@@ -227,6 +236,7 @@ export interface GlobalParams {
   kvsMaxFlowRadiator: number; // m³/h
   kvsMinSpread: number; // K
   externalHeatSources: ExternalHeatSource[];
+  kvsSnapshots?: KvsSnapshot[];
 }
 
 let _idCounter = Date.now();

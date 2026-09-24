@@ -315,6 +315,12 @@ export interface HydraulicResult {
   railByEdge?: Map<string, PipeRail>;
   /** Topologische Auswertung (Ketten, Warnungen) – Grundlage für die Thermik. */
   topology?: TopologyInfo;
+  /** Pa consumed by each junction node's own resistance (kVs/static/zeta). Only present when > 0. */
+  junctionPressureLosses: Map<string, number>;
+  /** Outside temperature used for this solve [°C] – set by the application layer, not the solver. */
+  outsideTemp?: number;
+  /** Supply temperature used for this solve [°C] – set by the application layer. */
+  supplyTempUsed?: number;
   error?: string;
 }
 
@@ -324,6 +330,7 @@ interface SolveState {
   edgeFlows: Map<string, number>;
   edgePressureDrops: Map<string, number>;
   nodePressures: Map<string, number>;
+  junctionPressureLosses: Map<string, number>;
   radiatorFlows: RadiatorFlow[];
   supplyTemp: number;
   radiatorTemps: Map<string, number>;
@@ -357,7 +364,7 @@ function distributeNode(
     if (leafNode?.type === 'radiator') {
       const d = leafNode.data as RadiatorData;
       const roomTemp = s.radiatorTemps.get(node.nodeId) ?? d.roomStartTemp;
-      const heat = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower);
+      const heat = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower, (d.exponent as number | undefined));
       returnTemp = heat.returnTemp;
       heatW = heat.heatW;
     }
@@ -383,6 +390,8 @@ function distributeNode(
       const Q_sq = R_total > 0 ? availDp / R_total : 0;
       dpForBranches = Math.max(0, node.R_parallel * Q_sq - node.staticPressurePa);
     }
+    const junctionDp = availDp - dpForBranches;
+    if (junctionDp > 1e-9) s.junctionPressureLosses.set(node.nodeId, junctionDp);
     distribute(branch, dpForBranches, s, accCap);
   }
 }
@@ -519,6 +528,7 @@ export function solveHydraulics(
     edgeFlows: new Map(),
     edgePressureDrops: new Map(),
     nodePressures: new Map(),
+    junctionPressureLosses: new Map(),
     radiatorFlows: [],
     supplyTemp,
     radiatorTemps,
@@ -626,6 +636,7 @@ export function solveHydraulics(
     edgeFlows: s.edgeFlows,
     edgePressureDrops: s.edgePressureDrops,
     nodePressures: s.nodePressures,
+    junctionPressureLosses: s.junctionPressureLosses,
     nodeReturnTemps,
     totalFlowM3h: Q_total * 3600,
     pumpPressurePa: pumpPressure,
@@ -665,6 +676,7 @@ function empty(error: string): HydraulicResult {
     edgeFlows: new Map(),
     edgePressureDrops: new Map(),
     nodePressures: new Map(),
+    junctionPressureLosses: new Map(),
     nodeReturnTemps: new Map(),
     totalFlowM3h: 0,
     pumpPressurePa: 0,

@@ -334,7 +334,7 @@ export function runSimulation(
       const roomTemp = roomTemps.get(n.id) ?? d.roomStartTemp;
       const radFlow = hydraulics.radiatorFlows.find(r => r.nodeId === n.id);
       const flowM3h = radFlow?.flowM3h ?? 0;
-      const { heatW, returnTemp } = computeRadiatorHeat(flowM3h, supplyTemp, roomTemp, d.nominalPower);
+      const { heatW, returnTemp } = computeRadiatorHeat(flowM3h, supplyTemp, roomTemp, d.nominalPower, (d.exponent as number | undefined));
       return {
         nodeId: n.id, label: d.label, roomTemp, heatW, flowM3h,
         valvePos: valvePositions.get(n.id) ?? 0,

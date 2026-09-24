@@ -41,8 +41,9 @@ $$R = \frac{\lambda \cdot \rho}{2 \cdot d} \cdot \left(\frac{\dot{V}}{A}\right)^
 $$\dot{Q} = \dot{Q}_{norm} \cdot \left(\frac{\Delta T_{log}}{\Delta T_{log,norm}}\right)^n$$
 
 - Normbedingungen: 75/65/20 °C → $\Delta T_{log,norm} = 49{,}83\,\text{K}$
-- Exponent $n \approx 1{,}3$ (typisch für Plattenheizkörper)
+- Exponent $n$: **je Heizfläche einstellbar** (0,5–2,0; Standard $1{,}3$ – typisch für Plattenheizkörper, flachere Kurve für Konvektoren)
 - $\Delta T_{log} = \frac{T_{VL} - T_{RL}}{\ln\left(\frac{T_{VL} - T_{Raum}}{T_{RL} - T_{Raum}}\right)}$
+- Am Normpunkt ist $\Delta T_{log} = \Delta T_{log,norm}$, d. h. $\dot{Q} = \dot{Q}_{norm}$ **unabhängig von $n$**; der Exponent verdreht die Kennlinie um diesen Punkt (höheres $n$ ⇒ weniger Leistung bei abgesenkter Temperatur).
 
 ### 3.3 Ventil – Volumenstrom (kV-Wert)
 
@@ -62,6 +63,14 @@ $$C_{Raum} \cdot \frac{dT_{Raum}}{dt} = \dot{Q}_{HK} - \dot{U} \cdot (T_{Raum} -
 - $\dot{U}$: Wärmedurchgangsverlust [W/K] (konfigurierbar)
 - $T_{aussen}$: Außentemperatur (global, feste Eingabe)
 - Euler-Vorwärts-Integration mit einstellbarer Zeitschrittweite (typisch 30–60 s)
+
+**Gleichgewichtstemperatur $T_\infty$** (stationärer Zustand, $dT_{Raum}/dt = 0$):
+
+$$\dot{Q}_{HK}(\dot{V}, T_{VL}, T_\infty, \dot{Q}_{norm}, n) = \dot{U} \cdot (T_\infty - T_{aussen})$$
+
+Da die Heizleistung über $\Delta T_{log}$ selbst von $T_{Raum}$ abhängt, wird die Gleichung per **Bisektion** gelöst (`computeEquilibriumRoomTemp()`, Toleranz 0,01 K).
+Angezeigt als Spalte „T_Gleichgew.“ im Hydraulikbericht und als „T∞“ am Heizkörperknoten (nur im statischen Abgleich, nicht während der Simulation).
+Praktischer Nutzen: zeigt sofort, welche Raumtemperatur sich mit dem eingestellten Volumenstrom und der gewählten Heizfläche einstellt – unabhängig von der Anfangs-/Starttemperatur.
 
 ### 3.5 Hydraulisches Netzwerk – Lösung
 
@@ -104,6 +113,7 @@ interface Pipe {
 interface Radiator {
   nodeId: string;
   nominalPower: number;       // W bei 75/65/20
+  exponent: number;           // EN 442 Exponent n, Standard 1,3 (einstellbar)
   kVs: number;                // m³/h (max. Ventilöffnung)
   thermostat: {
     targetTemp: number;       // °C, 12–28

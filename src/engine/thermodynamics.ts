@@ -25,7 +25,8 @@ export function computeRadiatorHeat(
   flowM3h: number,
   supplyTemp: number,
   roomTemp: number,
-  nominalPower: number
+  nominalPower: number,
+  exponent: number = N_EXPONENT,
 ): HeatOutputResult {
   const Q_m3s = flowM3h / 3600;
   const m_dot = Q_m3s * RHO;
@@ -39,7 +40,7 @@ export function computeRadiatorHeat(
   // f(T_RL) = Q_energy_balance − Q_EN442: >0 near T_room, <0 near T_VL
   const f = (T_RL: number): number => {
     const dtl = dtLog(supplyTemp, T_RL, roomTemp);
-    const Q_EN = dtl > 0 ? nominalPower * Math.pow(dtl / DT_LOG_NORM, N_EXPONENT) : 0;
+    const Q_EN = dtl > 0 ? nominalPower * Math.pow(dtl / DT_LOG_NORM, exponent) : 0;
     return m_dot_cp * (supplyTemp - T_RL) - Q_EN;
   };
 
@@ -54,7 +55,7 @@ export function computeRadiatorHeat(
 
   // Very high flow: Q_EB exceeds EN 442 even near T_VL → heat bounded by EN 442 max
   if (f(hi0) >= 0) {
-    const heatW = nominalPower * Math.pow((supplyTemp - roomTemp) / DT_LOG_NORM, N_EXPONENT);
+    const heatW = nominalPower * Math.pow((supplyTemp - roomTemp) / DT_LOG_NORM, exponent);
     return {
       heatW: Math.max(0, heatW),
       returnTemp: Math.max(lo0, supplyTemp - heatW / m_dot_cp),
@@ -70,8 +71,32 @@ export function computeRadiatorHeat(
 
   const T_RL = (lo + hi) / 2;
   const dtl = dtLog(supplyTemp, T_RL, roomTemp);
-  const heatW = nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, N_EXPONENT);
+  const heatW = nominalPower * Math.pow(Math.max(0, dtl) / DT_LOG_NORM, exponent);
   return { heatW: Math.max(0, heatW), returnTemp: T_RL };
+}
+
+/**
+ * Equilibrium room temperature where radiator heat output equals room heat loss.
+ * Solves: computeRadiatorHeat(flow, supplyTemp, T_room).heatW = roomHeatLoss × (T_room - outsideTemp)
+ */
+export function computeEquilibriumRoomTemp(
+  flowM3h: number,
+  supplyTemp: number,
+  outsideTemp: number,
+  nominalPower: number,
+  roomHeatLoss: number,
+  exponent: number = N_EXPONENT,
+): number {
+  if (roomHeatLoss <= 0 || flowM3h < 1e-6) return outsideTemp;
+  let lo = outsideTemp, hi = supplyTemp - 0.05;
+  if (hi <= lo) return lo;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    const { heatW } = computeRadiatorHeat(flowM3h, supplyTemp, mid, nominalPower, exponent);
+    if (heatW > roomHeatLoss * (mid - outsideTemp)) lo = mid; else hi = mid;
+    if (hi - lo < 0.01) break;
+  }
+  return (lo + hi) / 2;
 }
 
 /** Calculate power from an external heat source at a given time point [W].
