@@ -49,11 +49,13 @@ $$\dot{Q} = \dot{Q}_{norm} \cdot \left(\frac{\Delta T_{log}}{\Delta T_{log,norm}
 
 $$\dot{V} = k_V \cdot \sqrt{\frac{\Delta p}{1\,\text{bar}}} \quad \left[\frac{\text{m}^3}{\text{h}}\right]$$
 
-Das Thermostatventil skaliert den effektiven $k_V$:
+Der wirksame $k_V$-Wert ergibt sich aus dem **Ventileinsatz** (Typ + Voreinstellung) und der **Öffnung des Thermostatkopfs**, die von der Regelabweichung abhängt:
 
-$$k_{V,eff} = k_{V,s} \cdot \text{hub}(T_{Raum}, T_{Soll}, P_B)$$
+$$k_{V,eff} = k_V(\text{Typ}, \text{Voreinstellung}, \;\Delta T) \qquad \Delta T = T_{Soll} - T_{Raum}$$
 
-$$\text{hub} = \text{clip}\left(1 - \frac{T_{Raum} - (T_{Soll} - P_B)}{P_B},\; 0,\; 1\right)$$
+Die Werte stammen aus der Ventileinsatz-Datenbank (`src/utils/valveInserts.ts`), zwischen den tabellierten Regelabweichungen wird linear interpoliert: 0 K ⇒ 0 (geschlossen), vollständig geöffnet ab ≈ 4 K. Ein Proportionalbereich als Eingabegröße entfällt; die bleibende Regelabweichung ergibt sich aus Kennlinie, Auslegungs-Regeldifferenz und Volumenstrom. Details: `VALVE_INSERTS.md`.
+
+Auslegung der Voreinstellung: `designValvePresets()` (`src/engine/valveDesign.ts`) wählt je Heizkörper die kleinste Stufe, die den Auslegungsvolumenstrom **bei der eingestellten Auslegungs-Regeldifferenz** durchlässt.
 
 ### 3.4 Raummodell
 
@@ -64,13 +66,22 @@ $$C_{Raum} \cdot \frac{dT_{Raum}}{dt} = \dot{Q}_{HK} - \dot{U} \cdot (T_{Raum} -
 - $T_{aussen}$: Außentemperatur (global, feste Eingabe)
 - Euler-Vorwärts-Integration mit einstellbarer Zeitschrittweite (typisch 30–60 s)
 
+**Heizlast** (stationärer Verlust bei der Raumtemperatur):
+
+$$Q_{Heiz} = \dot{U} \cdot (T_{Raum} - T_{aussen}) \qquad [\text{W}]$$
+
+Als Raumtemperatur dient die **Starttemperatur des Raums** (`roomStartTemp`) – dieselbe Bezugsgröße wie im statischen Abgleich und in der Ventilkennlinie; Standardwerte siehe 4.2.
+Umrechnung in beide Richtungen: $\dot{U} = Q_{Heiz} / (T_{Raum} - T_{aussen})$. Im Heizkörper-Panel sind Wärmeabfluss [W/K] und Heizlast [W] beide ein- und ausgebbar – sie beschreiben dieselbe Zustandsgröße (`designHeatLoadW()`, `roomHeatLoss`), die Heizlast folgt sonst immer aus Wärmeabfluss und Temperaturen. Die Heizlast ist zugleich die Auslegungsgröße der Ventilvoreinstellung (3.3).
+
 **Gleichgewichtstemperatur $T_\infty$** (stationärer Zustand, $dT_{Raum}/dt = 0$):
 
-$$\dot{Q}_{HK}(\dot{V}, T_{VL}, T_\infty, \dot{Q}_{norm}, n) = \dot{U} \cdot (T_\infty - T_{aussen})$$
+$$\dot{Q}_{HK}(\dot{V}(T_\infty), T_{VL}, T_\infty, \dot{Q}_{norm}, n) = \dot{U} \cdot (T_\infty - T_{aussen})$$
 
-Da die Heizleistung über $\Delta T_{log}$ selbst von $T_{Raum}$ abhängt, wird die Gleichung per **Bisektion** gelöst (`computeEquilibriumRoomTemp()`, Toleranz 0,01 K).
+Beide Seiten hängen von $T_\infty$ ab: die Wärmeabgabe über $\Delta T_{log}$ **und** über den Volumenstrom, denn das Thermostatventil öffnet, wenn der Raum kälter wird ($\dot V$ aus der Ventilkennlinie bei $\Delta T = T_{Soll} - T_\infty$, siehe 3.3). Die Gleichung wird deshalb mit einer Wärmeleistungs-Funktion $\dot Q_{HK}(T_{Raum})$ per **Bisektion** gelöst (`computeEquilibriumRoomTemp()`, Toleranz 0,01 K; die obere Schranke wird aufgezogen, bis die Wärmeabgabe den Verlust nicht mehr deckt). `radiatorEquilibriumTemp()` liefert die Größe für einen Heizkörper inklusive Ventilstellung.
+
+Wichtig: Das Ergebnis ist eine Eigenschaft des **stationären Zustands** und damit unabhängig vom aktuellen Betriebspunkt. Auch wenn das Ventil gerade geschlossen ist (Raum auf Sollwert, statisch 0 W) ergibt sich eine sinnvolle Temperatur – nicht die Außentemperatur.
 Angezeigt als Spalte „T_Gleichgew.“ im Hydraulikbericht und als „T∞“ am Heizkörperknoten (nur im statischen Abgleich, nicht während der Simulation).
-Praktischer Nutzen: zeigt sofort, welche Raumtemperatur sich mit dem eingestellten Volumenstrom und der gewählten Heizfläche einstellt – unabhängig von der Anfangs-/Starttemperatur.
+Praktischer Nutzen: zeigt sofort, welche Raumtemperatur sich mit dem eingestellten Volumenstrom, der gewählten Heizfläche und der Ventilvoreinstellung einstellt – unabhängig von der Anfangs-/Starttemperatur.
 
 ### 3.5 Hydraulisches Netzwerk – Lösung
 
@@ -114,15 +125,16 @@ interface Radiator {
   nodeId: string;
   nominalPower: number;       // W bei 75/65/20
   exponent: number;           // EN 442 Exponent n, Standard 1,3 (einstellbar)
-  kVs: number;                // m³/h (max. Ventilöffnung)
+  kVs: number;                // m³/h (max. Ventilöffnung) – nur ohne Ventileinsatz (Altdaten)
+  valveType?: string;         // Ventileinsatz-Typ, z. B. 'AV9'
+  valvePreset?: number;       // Voreinstellung 1..9
   thermostat: {
-    targetTemp: number;       // °C, 12–28
-    proportionalBand: number; // K, 1–5
+    targetTemp: number;       // °C, 12–28 (Standard 21)
   };
   room: {
-    startTemp: number;        // °C
+    startTemp: number;        // °C (Standard 20)
     heatCapacity: number;     // Wh/K
-    heatLoss: number;         // W/K
+    heatLoss: number;         // W/K  (Heizlast = heatLoss × (startTemp − T_außen) [W])
   };
 }
 ```
@@ -181,6 +193,12 @@ interface HeatSource {
 | **Netzwerk-Editor** | Interaktiver Canvas; Knoten verbinden durch Klick auf Ports; Rohre als Kanten mit Längen-/Durchmesser-Label |
 | **Eigenschaften** | Kontextabhängiges Panel für gewählten Knoten/Kante |
 | **Zeitreihen** | Temperatur- und Volumenstromverläufe nach Simulation |
+
+**Zahlenfelder** (`src/components/NumberInput.tsx`): Text wird lokal gehalten und erst beim Verlassen übernommen (dadurch bleibt das Feld leerbar); Werte lassen sich zusätzlich mit dem **Mausrad** schrittweise ändern (Schrittweite = `step`, begrenzt auf min/max). Das Mausrad wird über einen nativen Listener mit `{ passive: false }` behandelt – React registriert `onWheel` passiv, dort wäre `preventDefault()` wirkungslos und das Panel würde mitscrollen.
+
+**kVs-Snapshots** (Werkzeugkasten, `src/utils/valveSnapshots.ts`): Ein Snapshot speichert je Heizkörper die **Kombination** aus Thermostat-Zieltemperatur, Ventileinsatz, Ventil-kVs und Voreinstellung (nur diese vier Werte zusammen beschreiben den Ventilzustand). Laden setzt alle vier Werte zurück; Heizkörper ohne Eintrag bleiben unverändert. Beim Laden eines Netzes wird automatisch ein „Basis"-Snapshot des geladenen Zustands angelegt. Ältere Snapshots mit nur kV-Werten werden weiterhin gelesen (`values`/`presets`).
+
+**Projekte im lokalen Speicher** (`src/utils/localStore.ts`, `StorageModal`): Neben JSON-Datei und Share-Link lassen sich Projekte im Browser ablegen – **jedes Speichern erzeugt eine neue Version**, alte Fassungen bleiben bis zum Löschen erhalten (einzelne Version oder ganzes Projekt). Titelleiste: „💾 Lokal" speichert, „🗄 Projekte" öffnet die Verwaltung. Details: `LOCAL_STORAGE.md`.
 
 ---
 

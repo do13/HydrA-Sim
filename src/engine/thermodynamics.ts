@@ -20,6 +20,19 @@ export interface HeatOutputResult {
   returnTemp: number;
 }
 
+/**
+ * Heizlast eines Raums [W]: $Q = \dot U \cdot (T_{Raum} - T_{außen})$.
+ *
+ * Als Raumtemperatur wird die **Starttemperatur des Raums** verwendet – dieselbe
+ * Bezugsgröße, mit der auch der statische Abgleich und die Ventilkennlinie
+ * gerechnet werden (`roomStartTemp`). Liegt sie nicht über der Außentemperatur,
+ * ist die Heizlast 0. Sie hängt direkt mit dem Wärmeabfluss $\dot U$ [W/K]
+ * zusammen: $\dot U = Q / (T_{Raum} - T_{außen})$.
+ */
+export function designHeatLoadW(roomHeatLoss: number, roomTemp: number, outsideTemp: number): number {
+  return roomHeatLoss * Math.max(0, roomTemp - outsideTemp);
+}
+
 /** Solve EN 442 heat output. Bisection on T_RL guarantees convergence at all flow rates. */
 export function computeRadiatorHeat(
   flowM3h: number,
@@ -75,25 +88,45 @@ export function computeRadiatorHeat(
   return { heatW: Math.max(0, heatW), returnTemp: T_RL };
 }
 
+/** Wärmeleistung eines Heizkörpers [W] bei gegebener Raumtemperatur. */
+export type RadiatorHeatAtTemp = (roomTemp: number) => number;
+
 /**
- * Equilibrium room temperature where radiator heat output equals room heat loss.
- * Solves: computeRadiatorHeat(flow, supplyTemp, T_room).heatW = roomHeatLoss × (T_room - outsideTemp)
+ * Gleichgewichtstemperatur des Raums: Wärmeabgabe des Heizkörpers = Wärmeverlust
+ * des Raums. Gesucht ist $T_\\infty$ mit
+ *
+ *     Q_HK(T_∞) = U · (T_∞ − T_außen)
+ *
+ * `heatAtRoomTemp` muss die Wärmeabgabe **bei dieser Raumtemperatur** liefern –
+ * also inklusive der Ventilstellung, die sich bei $T_\\infty$ einstellt
+ * (das Thermostatventil öffnet, wenn der Raum kälter wird). Ein konstanter
+ * Volumenstrom ist nur ein Sonderfall und führt bei geschlossenem Ventil
+ * (statisch 0 W) fälschlich auf die Außentemperatur.
+ *
+ * Beide Seiten sind monoton: die Wärmeabgabe fällt mit steigender
+ * Raumtemperatur, der Verlust wächst. Die Gleichung wird deshalb per Bisektion
+ * gelöst (Toleranz 0,01 K); die obere Schranke wird aufgezogen, bis die
+ * Wärmeabgabe den Verlust nicht mehr deckt.
  */
 export function computeEquilibriumRoomTemp(
-  flowM3h: number,
-  supplyTemp: number,
+  heatAtRoomTemp: RadiatorHeatAtTemp,
   outsideTemp: number,
-  nominalPower: number,
   roomHeatLoss: number,
-  exponent: number = N_EXPONENT,
 ): number {
-  if (roomHeatLoss <= 0 || flowM3h < 1e-6) return outsideTemp;
-  let lo = outsideTemp, hi = supplyTemp - 0.05;
-  if (hi <= lo) return lo;
+  if (!(roomHeatLoss > 0)) return outsideTemp;
+  // Bei Außentemperatur ist der Verlust 0 – ohne Wärmeabgabe bleibt der Raum dort.
+  if (!(heatAtRoomTemp(outsideTemp) > 0)) return outsideTemp;
+
+  const excess = (T: number) => heatAtRoomTemp(T) - roomHeatLoss * (T - outsideTemp);
+
+  let hi = outsideTemp + 0.5;
+  for (let i = 0; i < 40 && excess(hi) >= 0; i++) hi = outsideTemp + (hi - outsideTemp) * 2;
+  if (excess(hi) >= 0) return hi; // kein Schnittpunkt (z. B. Vorlauf unter Raumtemperatur)
+
+  let lo = outsideTemp;
   for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
-    const { heatW } = computeRadiatorHeat(flowM3h, supplyTemp, mid, nominalPower, exponent);
-    if (heatW > roomHeatLoss * (mid - outsideTemp)) lo = mid; else hi = mid;
+    if (excess(mid) > 0) lo = mid; else hi = mid;
     if (hi - lo < 0.01) break;
   }
   return (lo + hi) / 2;

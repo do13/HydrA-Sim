@@ -2,7 +2,7 @@ import { memo } from 'react';
 import type { HydraulicResult } from '../engine/hydraulics';
 import type { HydraNode, RadiatorData, SourceData, BufferData, BufferSourceData, TeeData, GlobalParams } from '../types';
 import { paToMbar, formatPressure } from '../utils/units';
-import { computeEquilibriumRoomTemp } from '../engine/thermodynamics';
+import { radiatorEquilibriumTemp, radiatorValveKv } from '../engine/hydraulics';
 
 interface Props {
   hydraulicResult: HydraulicResult;
@@ -55,13 +55,19 @@ export const HydraulicsReport = memo(function HydraulicsReport({
           <thead className="sticky top-0 bg-gray-50 z-10">
             <tr className="text-gray-500 text-left">
               <th className="px-3 py-1.5 font-medium border-b border-gray-200">Heizfläche</th>
-              <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">kVs<br/><span className="font-normal text-gray-400">m³/h</span></th>
+              <th className="px-3 py-1.5 font-medium border-b border-gray-200">Ventil<br/><span className="font-normal text-gray-400">Typ/Voreinst.</span></th>
+              <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">kV<br/><span className="font-normal text-gray-400">m³/h</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Volumenstrom<br/><span className="font-normal text-gray-400">m³/h</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Normleistung<br/><span className="font-normal text-gray-400">W</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Leistung<br/><span className="font-normal text-gray-400">W</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">T_RL<br/><span className="font-normal text-gray-400">°C</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">T_Raum<br/><span className="font-normal text-gray-400">°C</span></th>
-              <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">T_Gleichgew.<br/><span className="font-normal text-gray-400">°C</span></th>
+              <th
+                className="px-3 py-1.5 font-medium border-b border-gray-200 text-right"
+                title="Raumtemperatur, bei der Heizleistung und Wärmeverlust gleich groß sind – mit der Ventilstellung, die sich bei dieser Temperatur einstellt"
+              >
+                T_Gleichgew.<br/><span className="font-normal text-gray-400">°C</span>
+              </th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Δp<br/><span className="font-normal text-gray-400">mBar</span></th>
             </tr>
           </thead>
@@ -70,14 +76,20 @@ export const HydraulicsReport = memo(function HydraulicsReport({
               const node = nodes.find(n => n.id === r.nodeId);
               const d = node?.data as RadiatorData | undefined;
               if (!d) return null;
-              // Equilibrium room temperature via EN 442 iteration
-              const tEq = d.roomHeatLoss > 0 && r.flowM3h > 0
-                ? computeEquilibriumRoomTemp(r.flowM3h, supplyTemp, globalParams.outsideTemp, d.nominalPower, d.roomHeatLoss, d.exponent)
+              // Gleichgewichtstemperatur mit Ventilstellung: das Ventil öffnet,
+              // wenn der Raum kälter wird – deshalb auch bei statisch 0 W gültig.
+              const tEq = d.roomHeatLoss > 0 && r.availablePressurePa > 0
+                ? radiatorEquilibriumTemp(d, supplyTemp, r.availablePressurePa, globalParams.outsideTemp, d.roomHeatLoss)
                 : null;
+              // Wirksamer kV-Wert bei der Raumtemperatur dieses Abgleichs
+              const valveKv = radiatorValveKv(d, d.roomStartTemp);
               return (
                 <tr key={r.nodeId} className="border-t border-gray-100 hover:bg-gray-50">
                   <td className="px-3 py-1 font-medium text-gray-700">{d.label}</td>
-                  <td className="px-3 py-1 text-right tabular-nums text-gray-600">{d.kVs.toFixed(2)}</td>
+                  <td className="px-3 py-1 text-gray-500">
+                    {d.valveType ? `${d.valveType} / ${d.valvePreset ?? '–'}` : '— (Altdaten)'}
+                  </td>
+                  <td className="px-3 py-1 text-right tabular-nums text-gray-600">{valveKv.toFixed(3)}</td>
                   <td className="px-3 py-1 text-right tabular-nums">{r.flowM3h.toFixed(3)}</td>
                   <td className="px-3 py-1 text-right tabular-nums text-gray-500">{d.nominalPower}</td>
                   <td className="px-3 py-1 text-right tabular-nums font-medium">{r.heatW != null ? Math.round(r.heatW) : '—'}</td>
@@ -94,14 +106,15 @@ export const HydraulicsReport = memo(function HydraulicsReport({
           <tfoot>
             <tr className="border-t-2 border-gray-300 bg-gray-50 font-semibold text-gray-700">
               <td className="px-3 py-1.5">Gesamt</td>
-              <td className="px-3 py-1.5 text-right text-gray-400">—</td>
+              <td className="px-3 py-1.5 text-gray-400">—</td>
+              <td className="px-3 py-1.5 text-right tabular-nums text-gray-400">—</td>
               <td className="px-3 py-1.5 text-right tabular-nums">{totalFlowM3h.toFixed(3)}</td>
               <td className="px-3 py-1.5 text-right tabular-nums">{totalNominalW}</td>
               <td className="px-3 py-1.5 text-right tabular-nums">{Math.round(totalCalcW)}</td>
               <td className="px-3 py-1.5 text-right tabular-nums text-gray-400">
                 {networkReturnTemp != null ? networkReturnTemp.toFixed(1) : '—'}
               </td>
-              <td className="px-3 py-1.5" colSpan={3}></td>
+              <td className="px-3 py-1.5" colSpan={4}></td>
             </tr>
           </tfoot>
         </table>

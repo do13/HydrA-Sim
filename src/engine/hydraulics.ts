@@ -1,7 +1,11 @@
 import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData, HeatGeneratorData } from '../types';
-import { computeRadiatorHeat } from './thermodynamics';
+import { computeRadiatorHeat, computeEquilibriumRoomTemp } from './thermodynamics';
 import { discoverTopology, type TopologyInfo } from './topology';
 import { computePrimaryFlow } from './bufferStorage';
+import {
+  getValveInsert, LEGACY_PROPORTIONAL_BAND_K,
+  valveKvsAt, valveRelativeOpening,
+} from '../utils/valveInserts';
 
 // ── Physical constants ────────────────────────────────────────────────────────
 
@@ -103,18 +107,119 @@ function pipeCapWh(data: PipeData, rail: PipeRail = 'both'): number {
   return RHO_CP * A * (data.length * (rail === 'both' ? 2 : 1)) / 3600;
 }
 
-function valveR(kVs: number, position: number): number {
-  const kVeff = Math.max(kVs * Math.min(1, Math.max(0, position)), 1e-9);
-  const kVm3s = kVeff / 3600;
+/** Widerstand [Pa/(m³/s)²] eines Ventils mit dem wirksamen kV-Wert `kVm3h` [m³/h]. */
+function valveKvR(kVm3h: number): number {
+  const kVm3s = Math.max(kVm3h, 1e-9) / 3600;
   return 1e5 / (kVm3s * kVm3s);
+}
+
+function valveR(kVs: number, position: number): number {
+  return valveKvR(kVs * Math.min(1, Math.max(0, position)));
+}
+
+/**
+ * Regelabweichung des Thermostatventils: positiv, wenn der Raum zu kalt ist
+ * (Ventil öffnet), negativ, wenn er zu warm ist (Ventil geschlossen).
+ */
+export function valveDeviation(data: RadiatorData, roomTemp: number): number {
+  return data.targetTemp - roomTemp;
+}
+
+/**
+ * Wirksamer kV-Wert [m³/h] des Heizkörperventils.
+ *
+ * Mit Ventileinsatz (`valveType`): kV-Wert aus der Einsatzkennlinie
+ * (Voreinstellung × Regelabweichung) – der bisherige Proportionalbereich
+ * entfällt damit vollständig.
+ *
+ * Ohne Ventileinsatz (Altdaten): konstanter kV-Wert × linearer Hub aus dem
+ * Proportionalbereich (früheres Verhalten, damit gespeicherte Netze und
+ * Beispiele unverändert bleiben).
+ */
+export function radiatorValveKv(data: RadiatorData, roomTemp: number): number {
+  const insert = getValveInsert(data.valveType);
+  const deviation = valveDeviation(data, roomTemp);
+  if (insert) return valveKvsAt(insert, data.valvePreset ?? insert.presetCount, deviation);
+  return Math.max(0, data.kVs) * thermostatPos(data, roomTemp);
+}
+
+/**
+ * Relative Ventilöffnung 0..1 (Anzeige).
+ *
+ * Mit Ventileinsatz: auf den voll-offen-kV-Wert der eingestellten Voreinstellung
+ * bezogen (ΔT ≥ 4 K ⇒ 1). Ohne Ventileinsatz: linearer Hub aus dem
+ * Proportionalbereich (früheres Verhalten).
+ */
+export function radiatorValveOpening(data: RadiatorData, roomTemp: number): number {
+  const insert = getValveInsert(data.valveType);
+  const deviation = valveDeviation(data, roomTemp);
+  if (insert) return valveRelativeOpening(insert, data.valvePreset ?? insert.presetCount, deviation);
+  return thermostatPos(data, roomTemp);
+}
+
+/**
+ * Volumenstrom [m³/h], den der Heizkörper bei gegebener Raumtemperatur führt.
+ *
+ * Der verfügbare Differenzdruck wird dabei als konstant angenommen: die
+ * Ventilstellung (und damit der kV-Wert) folgt der Raumtemperatur. Das
+ * entspricht der Solver-Beziehung $Q = k_V \\cdot \\sqrt{\\Delta p / 1\\,\\text{bar}}$
+ * im aktuellen Betriebspunkt und gilt damit auch, wenn das Ventil gerade
+ * geschlossen ist (statisch 0 W) – dann interessiert der Fall „Raum kälter".
+ */
+export function radiatorFlowAtRoomTemp(
+  data: RadiatorData,
+  availablePressurePa: number,
+  roomTemp: number,
+): number {
+  const kV = radiatorValveKv(data, roomTemp);
+  return kV * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
+}
+
+/** Wärmeleistung [W] des Heizkörpers bei gegebener Raumtemperatur (inkl. Ventilstellung). */
+export function radiatorHeatAtRoomTemp(
+  data: RadiatorData,
+  supplyTemp: number,
+  availablePressurePa: number,
+  roomTemp: number,
+): number {
+  if (data.disabled) return 0;
+  const flowM3h = radiatorFlowAtRoomTemp(data, availablePressurePa, roomTemp);
+  return computeRadiatorHeat(flowM3h, supplyTemp, roomTemp, data.nominalPower, data.exponent as number | undefined).heatW;
+}
+
+/**
+ * Gleichgewichtstemperatur eines Heizkörpers: Raumtemperatur, bei der die
+ * Wärmeabgabe den Wärmeverlust deckt – **mit** der Ventilstellung, die sich bei
+ * dieser Raumtemperatur einstellt (das Ventil öffnet, wenn der Raum kälter wird).
+ *
+ * Wichtig: die Größe ist damit unabhängig vom aktuellen Betriebspunkt. Auch bei
+ * statisch geschlossenem Ventil (Raum auf Sollwert, 0 W) liefert sie die
+ * Temperatur, auf die sich der Raum einpendeln würde.
+ */
+export function radiatorEquilibriumTemp(
+  data: RadiatorData,
+  supplyTemp: number,
+  availablePressurePa: number,
+  outsideTemp: number,
+  roomHeatLoss: number,
+): number {
+  return computeEquilibriumRoomTemp(
+    T => radiatorHeatAtRoomTemp(data, supplyTemp, availablePressurePa, T),
+    outsideTemp,
+    roomHeatLoss,
+  );
 }
 
 /**
  * Thermostat valve opening: 100% at (target − PB/2), 50% at target, 0% at (target + PB/2).
  * Centring the band at the setpoint lets the system reach a stable equilibrium AT the setpoint.
+ *
+ * Nur noch für Altdaten ohne Ventileinsatz (`valveType`) verwendet.
  */
 export function thermostatPos(data: RadiatorData, roomTemp: number): number {
-  return Math.min(1, Math.max(0, 0.5 + (data.targetTemp - roomTemp) / data.proportionalBand));
+  const band = data.proportionalBand ?? LEGACY_PROPORTIONAL_BAND_K;
+  const safeBand = band > 0 ? band : LEGACY_PROPORTIONAL_BAND_K;
+  return Math.min(1, Math.max(0, 0.5 + (data.targetTemp - roomTemp) / safeBand));
 }
 
 // ── Tree model ────────────────────────────────────────────────────────────────
@@ -158,6 +263,11 @@ interface TreeCtx {
   /** Kanten unterhalb des Einspeisers – von `discoverTopology()` ermittelt. */
   treeEdgeIds: Set<string>;
   railOf: (edgeId: string) => PipeRail;
+  /**
+   * Vom Thermostatfühlkörper wahrgenommene Raumtemperatur (Stellgliedträgheit).
+   * Fehlt der Wert, gilt die tatsächliche Raumtemperatur.
+   */
+  thermostatTemps?: Map<string, number>;
 }
 
 function buildSubtree(
@@ -176,6 +286,14 @@ function buildSubtree(
     const d = node.data as RadiatorData;
     if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 };
     const roomTemp = temps.get(nodeId) ?? d.roomStartTemp;
+    // Mit Ventileinsatz bestimmt die Kennlinie den kV-Wert – ausgewertet an der
+    // vom Fühlkörper wahrgenommenen Temperatur (Trägheit), nicht am Ist-Wert.
+    // Eine von außen vorgegebene Ventilstellung gilt nur für Altdaten und Bypass.
+    const insert = getValveInsert(d.valveType);
+    if (insert) {
+      const sensedTemp = ctx.thermostatTemps?.get(nodeId) ?? roomTemp;
+      return { kind: 'leaf', nodeId, R_valve: valveKvR(radiatorValveKv(d, sensedTemp)) };
+    }
     const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
     return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
   }
@@ -405,6 +523,12 @@ export function solveHydraulics(
   options?: {
     supplyTemp?: number;
     valvePositions?: Map<string, number>;
+    /**
+     * Vom Thermostatfühlkörper wahrgenommene Raumtemperatur je Heizkörper
+     * (Stellgliedträgheit). Nur für Heizkörper mit Ventileinsatz relevant;
+     * ohne Angabe wird die tatsächliche Raumtemperatur verwendet.
+     */
+    thermostatTemps?: Map<string, number>;
     generatorFlow?: number; // m³/h – used when heat-generator acts as circuit pump
     /** Anhebung des Erzeugerpumpen-Sollwerts in % (z. B. Abtauvorgang). */
     generatorPumpBoostPercent?: number;
@@ -431,7 +555,7 @@ export function solveHydraulics(
   const pumpOutEdge = topology.supplyEdgeId ? edgeById.get(topology.supplyEdgeId) : undefined;
   if (!pumpOutEdge) return empty('Pumpe nicht verbunden');
 
-  const ctx: TreeCtx = { nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf };
+  const ctx: TreeCtx = { nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf, thermostatTemps: options?.thermostatTemps };
   const downstream = buildSubtree(
     pumpOutEdge.target, ctx, radiatorTemps,
     options?.valvePositions, new Set()

@@ -4,7 +4,8 @@ import type { RadiatorNodeT, HydraNode, RadiatorData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
 import { formatPressure } from '../../utils/units';
-import { computeEquilibriumRoomTemp } from '../../engine/thermodynamics';
+import { radiatorEquilibriumTemp } from '../../engine/hydraulics';
+import { getValveInsert } from '../../utils/valveInserts';
 
 export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
   // effectiveHydraulics already reflects the timeline point when one is selected
@@ -15,6 +16,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
 
   const { setNodes } = useReactFlow();
   const isDisabled = !!data.disabled;
+  const valveInsert = getValveInsert(data.valveType);
 
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -55,7 +57,10 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
         </div>
         <div className="text-xs text-center text-red-800 font-semibold">{data.nominalPower} W</div>
         <div className="text-xs text-center text-red-500">
-          kVs {data.kVs} · {data.targetTemp} °C
+          {valveInsert
+            ? `${valveInsert.name} / ${data.valvePreset ?? valveInsert.presetCount}`
+            : `kVs ${data.kVs}`}
+          {' · '}{data.targetTemp} °C
         </div>
 
         {hydRad !== undefined && (
@@ -67,20 +72,22 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
             {hydRad.heatW !== undefined && (
               <div className="text-green-700 font-medium">{hydRad.heatW.toFixed(0)} W</div>
             )}
-            {/* Steady-state room temperature via EN 442 equilibrium: P_heat(T_room) = UA × (T_room − T_outside) */}
-            {hydRad.heatW != null && hydResult?.outsideTemp != null && hydResult.supplyTempUsed != null
-             && hydRad.flowM3h > 0 && data.roomHeatLoss > 0 && !simRad && (
+            {/* Steady-state room temperature via EN 442 equilibrium: P_heat(T_room) = UA × (T_room − T_outside).
+                Das Ventil darf dabei nicht als geschlossen gelten: bei kälterem Raum
+                öffnet das Thermostat, deshalb wird die Kennlinie bei jedem
+                Kandidaten für T_Raum ausgewertet. */}
+            {hydResult?.outsideTemp != null && hydResult.supplyTempUsed != null && !data.disabled
+             && hydRad.availablePressurePa > 0 && data.roomHeatLoss > 0 && !simRad && (
               <div
                 className="text-purple-600"
-                title="Gleichgewichtstemperatur (stationär): Heizleistung = Wärmeverlust des Raums"
+                title="Gleichgewichtstemperatur (stationär): Heizleistung = Wärmeverlust des Raums, mit der Ventilstellung bei dieser Temperatur"
               >
-                T∞ {computeEquilibriumRoomTemp(
-                  hydRad.flowM3h,
+                T∞ {radiatorEquilibriumTemp(
+                  data,
                   hydResult.supplyTempUsed,
+                  hydRad.availablePressurePa,
                   hydResult.outsideTemp,
-                  data.nominalPower,
                   data.roomHeatLoss,
-                  data.exponent,
                 ).toFixed(1)} °C
               </div>
             )}

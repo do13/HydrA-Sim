@@ -26,17 +26,23 @@ import { Toolbar } from './components/Toolbar';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { Charts } from './components/Charts';
 import { HydraulicsReport } from './components/HydraulicsReport';
+import { StorageModal } from './components/StorageModal';
 import { HydraulicsContext } from './context/HydraulicsContext';
 import { SimTimelineContext } from './context/SimTimelineContext';
 import { TopologyContext } from './context/TopologyContext';import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
-import { computeRadiatorHeat } from './engine/thermodynamics';
+import { designValvePresets } from './engine/valveDesign';
 import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash, migrateNetwork } from './utils/export';
 import type { NetworkExport } from './utils/export';
 import { exampleProjects } from './utils/examples';
 import { formatPressure } from './utils/units';
+import { applyValveSettings, collectValveSettings } from './utils/valveSnapshots';
+import {
+  addVersion, deleteProject as deleteStoredProject, deleteVersion as deleteStoredVersion,
+  readProjects, writeProjects, type StoredProject, type StoredVersion,
+} from './utils/localStore';
 
 import {
   createDefaultNode,
@@ -91,9 +97,9 @@ const initialNodes: HydraNode[] = [
       label: 'HK Wohnzimmer',
       nominalPower: 1500,
       kVs: 0.4,
-      targetTemp: 20,
+      targetTemp: 21,
       proportionalBand: 2,
-      roomStartTemp: 18,
+      roomStartTemp: 20,
       roomHeatCapacity: 500,
       roomHeatLoss: 15,
     },
@@ -106,9 +112,9 @@ const initialNodes: HydraNode[] = [
       label: 'HK Schlafzimmer',
       nominalPower: 1000,
       kVs: 0.3,
-      targetTemp: 20,
+      targetTemp: 21,
       proportionalBand: 2,
-      roomStartTemp: 18,
+      roomStartTemp: 20,
       roomHeatCapacity: 400,
       roomHeatLoss: 12,
     },
@@ -149,6 +155,11 @@ function FlowApp() {
   });
   const [chartsExpanded, setChartsExpanded] = useState(false);
   const [showHydraulicsReport, setShowHydraulicsReport] = useState(false);
+  // Lokal gespeicherte Projekte (mit Versionen) – Quelle: Local Storage
+  const [projects, setProjects] = useState<StoredProject[]>(() => readProjects());
+  // Projekt, an das beim Speichern eine neue Version angehängt wird
+  const [currentProjectId, setCurrentProjectId] = useState<string | undefined>(undefined);
+  const [showStorageModal, setShowStorageModal] = useState(false);
   // Projektname: Titelleiste + Projektdatei
   const [projectName, setProjectName] = useState('Unbenanntes Projekt');
   useEffect(() => {
@@ -167,12 +178,9 @@ function FlowApp() {
     setNodes(migrated.nodes);
     setEdges(migrated.edges);
     if (net.globalParams) setGlobalParams(prev => {
-      // Build a "Basis" snapshot from the loaded network's radiator kVs values
-      const basisValues: Record<string, number> = {};
-      for (const node of migrated.nodes) {
-        if (node.type === 'radiator') basisValues[node.id] = (node.data as RadiatorData).kVs;
-      }
-      const basisSnapshot: KvsSnapshot = { id: 'kvs-basis', name: 'Basis (geladen)', values: basisValues };
+      // „Basis"-Snapshot aus dem geladenen Netz (Zieltemperatur, Ventileinsatz,
+      // kV-Wert und Voreinstellung jedes Heizkörpers)
+      const basisSnapshot: KvsSnapshot = { id: 'kvs-basis', name: 'Basis (geladen)', settings: collectValveSettings(migrated.nodes) };
       // Keep user's custom snapshots (excluding any previous Basis), add the new Basis
       const userSnapshots = (prev.kvsSnapshots ?? []).filter(s => s.id !== 'kvs-basis');
       const loadedSnapshots = (net.globalParams.kvsSnapshots ?? []).filter(s => s.id !== 'kvs-basis');
@@ -188,6 +196,8 @@ function FlowApp() {
       };
     });
     if (net.name?.trim()) setProjectName(net.name.trim());
+    // Fremdes Netz ⇒ keine Zuordnung zu einem gespeicherten Projekt
+    setCurrentProjectId(undefined);
     // Ergebnisse gehören zum vorherigen Netz
     setSimResult(null); setSimBalance(null); setSimTruncated(false); setSelectedTimeIdx(null);
   }, [setNodes, setEdges, setGlobalParams]);
@@ -222,20 +232,14 @@ function FlowApp() {
   }, [nodes, edges, globalParams.designSupplyTemp, globalParams.outsideTemp]);
 
   const handleCreateKvsSnapshot = useCallback((name: string) => {
-    const values: Record<string, number> = {};
-    for (const node of nodes) {
-      if (node.type === 'radiator') values[node.id] = (node.data as RadiatorData).kVs;
-    }
-    const snapshot: KvsSnapshot = { id: `kvs-${Date.now()}`, name, values };
+    const snapshot: KvsSnapshot = {
+      id: `kvs-${Date.now()}`, name, settings: collectValveSettings(nodes),
+    };
     setGlobalParams(prev => ({ ...prev, kvsSnapshots: [...(prev.kvsSnapshots ?? []), snapshot] }));
   }, [nodes]);
 
-  const handleApplyKvsSnapshot = useCallback((values: Record<string, number>) => {
-    setNodes(prev => prev.map(node =>
-      node.type === 'radiator' && values[node.id] != null
-        ? { ...node, data: { ...node.data, kVs: values[node.id] } }
-        : node
-    ));
+  const handleApplyKvsSnapshot = useCallback((snapshot: KvsSnapshot) => {
+    setNodes(prev => applyValveSettings(prev, snapshot));
   }, [setNodes]);
 
   // Auto-Solve nur bei **relevanten** Netzänderungen anstoßen.
@@ -365,81 +369,24 @@ function FlowApp() {
     [setEdges]
   );
 
+  /**
+   * Zielauslegung: bestimmt für jeden Heizkörper den Ventileinsatz und die
+   * Voreinstellung für die eingestellte Auslegungs-Regeldifferenz
+   * (`globalParams.kvsDesignDeviationK`, Standard 2 K). Die Rechenlogik liegt in
+   * `engine/valveDesign.ts` und ist dort durch Tests abgedeckt.
+   */
   const handleComputeKvs = useCallback(() => {
-    const radiatorNodes = nodes.filter(n => n.type === 'radiator');
-    if (radiatorNodes.length === 0) return;
+    const { results, error } = designValvePresets(nodes, edges, globalParams);
+    if (error) { alert(`Hydraulik-Fehler: ${error}`); return; }
+    if (results.length === 0) return;
 
-    const sourceNode = nodes.find(n => n.type === 'source');
-    const bufNode = nodes.find(n => n.type === 'buffer-source');
-    const supplyTemp = bufNode
-      ? (bufNode.data as BufferSourceData).bufferInitTemp
-      : ((sourceNode?.data as SourceData)?.supplyTemp ?? 70);
-
-    const radiatorTemps = new Map(
-      radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
-    );
-    const hydraulics = solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp });
-    if (hydraulics.error) { alert(`Hydraulik-Fehler: ${hydraulics.error}`); return; }
-
-    const { kvsMaxDpRadiator, kvsMaxFlowRadiator, kvsMinSpread } = globalParams;
-
-    // Find flow [m³/h] that produces a target heat output at given conditions (bisection)
-    const flowForHeat = (heatTarget: number, T_VL: number, T_room: number, P_nom: number, exponent?: number): number => {
-      if (heatTarget <= 0) return 0;
-      let lo = 0, hi = 50;
-      for (let i = 0; i < 60; i++) {
-        const mid = (lo + hi) / 2;
-        if (computeRadiatorHeat(mid, T_VL, T_room, P_nom, exponent).heatW < heatTarget) lo = mid; else hi = mid;
-        if (hi - lo < 1e-6) break;
-      }
-      return (lo + hi) / 2;
-    };
-
-    // Find max flow [m³/h] where spread (T_VL - T_RL) equals minSpread (bisection)
-    const flowForMinSpread = (minSpread: number, T_VL: number, T_room: number, P_nom: number, exponent?: number): number => {
-      const spread = (flow: number) => T_VL - computeRadiatorHeat(flow, T_VL, T_room, P_nom, exponent).returnTemp;
-      if (spread(1e-4) <= minSpread) return 1e-4;
-      let lo = 1e-4, hi = 50;
-      for (let i = 0; i < 60; i++) {
-        const mid = (lo + hi) / 2;
-        if (spread(mid) > minSpread) lo = mid; else hi = mid;
-        if (hi - lo < 1e-6) break;
-      }
-      return (lo + hi) / 2;
-    };
-
+    const byId = new Map(results.map(r => [r.nodeId, r]));
     setNodes(ns => ns.map(n => {
-      if (n.type !== 'radiator') return n;
+      const r = byId.get(n.id);
+      if (!r) return n;
       const d = n.data as RadiatorData;
-      const radFlow = hydraulics.radiatorFlows.find(r => r.nodeId === n.id);
-      const dpAvail = radFlow?.availablePressurePa ?? 0;
-      if (dpAvail <= 0) return n;
-
-      const Q_req = d.roomHeatLoss * Math.max(0, d.targetTemp - globalParams.outsideTemp);
-      if (Q_req <= 0) return n;
-
-      // Flow required at 50%-open valve to deliver Q_req at design steady state
-      const flow_req = flowForHeat(Q_req, supplyTemp, d.targetTemp, d.nominalPower, d.exponent as number | undefined);
-      const sqrtDp = Math.sqrt(dpAvail / 1e5); // sqrt(dp [bar])
-
-      // Nominal kVs: at pos=0.5, kVs = flow_req / (0.5 * sqrt(dp))
-      let kVs = flow_req / (0.5 * sqrtDp);
-
-      // Lower bound: kVs must be large enough so valve ΔP ≤ kvsMaxDpRadiator
-      const kVs_min = flow_req / (0.5 * Math.sqrt(kvsMaxDpRadiator / 1e5));
-
-      // Upper bound from max flow: at 100% open, flow ≤ kvsMaxFlowRadiator
-      const kVs_maxFlow = kvsMaxFlowRadiator / sqrtDp;
-
-      // Upper bound from min spread: at 100% open, spread ≥ kvsMinSpread
-      const flow_minSpread = flowForMinSpread(kvsMinSpread, supplyTemp, d.targetTemp, d.nominalPower, d.exponent as number | undefined);
-      const kVs_maxSpread = flow_minSpread / sqrtDp;
-
-      const kVs_max = Math.min(kVs_maxFlow, kVs_maxSpread);
-      kVs = Math.max(kVs_min, Math.min(kVs, kVs_max));
-      kVs = Math.round(kVs * 1000) / 1000; // round to 3 decimal places
-
-      return { ...n, data: { ...n.data, kVs } } as typeof n;
+      if (d.valveType === r.valveType && d.valvePreset === r.valvePreset) return n;
+      return { ...n, data: { ...n.data, valveType: r.valveType, valvePreset: r.valvePreset } } as typeof n;
     }));
   }, [nodes, edges, globalParams, setNodes]);
 
@@ -477,10 +424,15 @@ function FlowApp() {
     }, 0);
   }, [nodes, edges, globalParams]);
 
+  /** Aktueller Stand als Projektdatei-Objekt (JSON-Export, Share-Link, lokaler Speicher). */
+  const buildNetworkExport = useCallback(
+    (): NetworkExport => ({ version: 1 as const, name: projectName, nodes, edges, globalParams }),
+    [projectName, nodes, edges, globalParams],
+  );
+
   const handleGenerateShareLink = useCallback(async () => {
-    const payload: NetworkExport = { version: 1 as const, name: projectName, nodes, edges, globalParams };
     try {
-      const encoded = await encodeStateToUrl(payload);
+      const encoded = await encodeStateToUrl(buildNetworkExport());
       const shareLink = getShareLink(encoded);
       // Copy to clipboard and show feedback
       await navigator.clipboard.writeText(shareLink);
@@ -489,7 +441,43 @@ function FlowApp() {
       console.error('Fehler beim Generieren des Share-Links:', err);
       alert('Fehler beim Generieren des Share-Links');
     }
-  }, [nodes, edges, globalParams, projectName]);
+  }, [buildNetworkExport]);
+
+  // ── Lokaler Speicher (Versionen) ────────────────────────────────────────────
+
+  /** Speichern legt immer eine **neue Version** an (neues Projekt, falls keins geladen ist). */
+  const handleSaveToStorage = useCallback(() => {
+    const name = projectName.trim() || 'Unbenanntes Projekt';
+    const result = addVersion(projects, currentProjectId, name, buildNetworkExport());
+    const written = writeProjects(result.projects);
+    if (!written.ok) { alert(`Speichern fehlgeschlagen: ${written.error}`); return; }
+    setProjects(result.projects);
+    setCurrentProjectId(result.projectId);
+  }, [projects, currentProjectId, projectName, buildNetworkExport]);
+
+  const handleLoadStoredVersion = useCallback((project: StoredProject, version: StoredVersion) => {
+    applyNetwork(version.data);
+    // applyNetwork verwirft die Projektzuordnung (fremdes Netz) – hier bewusst setzen
+    setCurrentProjectId(project.id);
+    setShowStorageModal(false);
+  }, [applyNetwork]);
+
+  const handleDeleteStoredVersion = useCallback((projectId: string, versionId: string) => {
+    const next = deleteStoredVersion(projects, projectId, versionId);
+    const written = writeProjects(next);
+    if (!written.ok) { alert(`Löschen fehlgeschlagen: ${written.error}`); return; }
+    setProjects(next);
+    if (!next.some(p => p.id === currentProjectId)) setCurrentProjectId(undefined);
+  }, [projects, currentProjectId]);
+
+  const handleDeleteStoredProject = useCallback((projectId: string) => {
+    const next = deleteStoredProject(projects, projectId);
+    const written = writeProjects(next);
+    if (!written.ok) { alert(`Löschen fehlgeschlagen: ${written.error}`); return; }
+    setProjects(next);
+    if (currentProjectId === projectId) setCurrentProjectId(undefined);
+  }, [projects, currentProjectId]);
+
 
   // Topologie (Rollen der Leitungen, Ketten, Warnungen) – Basis für die
   // Darstellung von Vor-/Rücklauf und für Verdrahtungswarnungen.
@@ -618,6 +606,20 @@ function FlowApp() {
               >
                 ↑ JSON
               </button>
+              <button
+                className="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                onClick={handleSaveToStorage}
+                title="Aktuellen Stand als neue Version im lokalen Speicher (Browser) ablegen"
+              >
+                💾 Lokal
+              </button>
+              <button
+                className="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors"
+                onClick={() => setShowStorageModal(true)}
+                title="Gespeicherte Projekte und Versionen verwalten"
+              >
+                🗄 Projekte{projects.length > 0 ? ` (${projects.length})` : ''}
+              </button>
               <input
                 ref={fileInputRef}
                 type="file"
@@ -741,6 +743,18 @@ function FlowApp() {
             onResize={setChartHeight}
             expanded={chartsExpanded}
             onToggleExpanded={() => setChartsExpanded(e => !e)}
+          />
+        )}
+        {showStorageModal && (
+          <StorageModal
+            projects={projects}
+            currentProjectId={currentProjectId}
+            projectName={projectName}
+            onSave={handleSaveToStorage}
+            onLoad={handleLoadStoredVersion}
+            onDeleteVersion={handleDeleteStoredVersion}
+            onDeleteProject={handleDeleteStoredProject}
+            onClose={() => setShowStorageModal(false)}
           />
         )}
       </div>

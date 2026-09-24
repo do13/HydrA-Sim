@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeRadiatorHeat, computeEquilibriumRoomTemp } from '../engine/thermodynamics';
+import { computeRadiatorHeat, computeEquilibriumRoomTemp, designHeatLoadW } from '../engine/thermodynamics';
 
 // Norm conditions: 75/65/20 °C → Δt_log = 49.83 K
 // Required flow for T_RL = 65: Q = Q_norm / (ρ·cp·ΔT) = 1000 / (975·4180·10) = 2.453e-5 m³/s = 0.0883 m³/h
@@ -100,9 +100,15 @@ describe('computeEquilibriumRoomTemp – Gleichgewichtstemperatur', () => {
     nominalPower: 1500, roomHeatLoss: 60, // W/K
   };
 
+  // Die Gleichgewichtstemperatur wird über eine Wärmeleistungs-Funktion
+  // Q(T_Raum) gelöst. Hier mit **konstantem** Volumenstrom (Ventil als fix
+  // angenommen) – die Ventilstellung selbst prüft `valveInserts.test.ts`.
+  const heatAtFlow = (flowM3h: number, exponent = 1.3) =>
+    (roomTemp: number) => computeRadiatorHeat(flowM3h, condition.supplyTemp, roomTemp, condition.nominalPower, exponent).heatW;
+
   it('is the temperature where heat output equals room heat loss', () => {
     const { flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
-    const tEq = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    const tEq = computeEquilibriumRoomTemp(heatAtFlow(flowM3h), outsideTemp, roomHeatLoss);
     const heatAtEq = computeRadiatorHeat(flowM3h, supplyTemp, tEq, nominalPower).heatW;
     const lossAtEq = roomHeatLoss * (tEq - outsideTemp);
     expect(heatAtEq).toBeCloseTo(lossAtEq, -1); // within ~5 W
@@ -114,34 +120,55 @@ describe('computeEquilibriumRoomTemp – Gleichgewichtstemperatur', () => {
   });
 
   it('lies between outside temperature and supply temperature', () => {
-    const { flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
-    const tEq = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    const { supplyTemp, outsideTemp, roomHeatLoss } = condition;
+    const tEq = computeEquilibriumRoomTemp(heatAtFlow(condition.flowM3h), outsideTemp, roomHeatLoss);
     expect(tEq).toBeGreaterThan(outsideTemp);
     expect(tEq).toBeLessThan(supplyTemp);
   });
 
   it('rises with increasing flow', () => {
-    const { supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
-    const low = computeEquilibriumRoomTemp(0.02, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
-    const mid = computeEquilibriumRoomTemp(0.08, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
-    const high = computeEquilibriumRoomTemp(0.4, supplyTemp, outsideTemp, nominalPower, roomHeatLoss);
+    const { outsideTemp, roomHeatLoss } = condition;
+    const low = computeEquilibriumRoomTemp(heatAtFlow(0.02), outsideTemp, roomHeatLoss);
+    const mid = computeEquilibriumRoomTemp(heatAtFlow(0.08), outsideTemp, roomHeatLoss);
+    const high = computeEquilibriumRoomTemp(heatAtFlow(0.4), outsideTemp, roomHeatLoss);
     expect(mid).toBeGreaterThan(low);
     expect(high).toBeGreaterThan(mid);
   });
 
   it('falls with a higher radiator exponent (less output at reduced temperatures)', () => {
-    const { flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss } = condition;
-    const tFlat = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss, 1.0);
-    const tStd = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss, 1.3);
-    const tSteep = computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, roomHeatLoss, 2.0);
+    const { flowM3h, outsideTemp, roomHeatLoss } = condition;
+    const tFlat = computeEquilibriumRoomTemp(heatAtFlow(flowM3h, 1.0), outsideTemp, roomHeatLoss);
+    const tStd = computeEquilibriumRoomTemp(heatAtFlow(flowM3h, 1.3), outsideTemp, roomHeatLoss);
+    const tSteep = computeEquilibriumRoomTemp(heatAtFlow(flowM3h, 2.0), outsideTemp, roomHeatLoss);
     expect(tStd).toBeLessThan(tFlat);
     expect(tSteep).toBeLessThan(tStd);
     expect(tFlat - tSteep).toBeGreaterThan(0.5);
   });
 
-  it('returns outside temperature without heat loss or without flow', () => {
-    const { flowM3h, supplyTemp, outsideTemp, nominalPower } = condition;
-    expect(computeEquilibriumRoomTemp(flowM3h, supplyTemp, outsideTemp, nominalPower, 0)).toBe(outsideTemp);
-    expect(computeEquilibriumRoomTemp(0, supplyTemp, outsideTemp, nominalPower, 60)).toBe(outsideTemp);
+  it('returns outside temperature without heat loss or without heat output', () => {
+    const { outsideTemp, roomHeatLoss } = condition;
+    expect(computeEquilibriumRoomTemp(heatAtFlow(condition.flowM3h), outsideTemp, 0)).toBe(outsideTemp);
+    // Kein Volumenstrom → keine Wärmeabgabe → Raum bleibt auf Außentemperatur
+    expect(computeEquilibriumRoomTemp(heatAtFlow(0), outsideTemp, roomHeatLoss)).toBe(outsideTemp);
+  });
+});
+
+describe('designHeatLoadW – Heizlast des Raums', () => {
+  it('ist Wärmeabfluss × (T_Ziel − T_außen)', () => {
+    expect(designHeatLoadW(15, 20, -5)).toBe(375);   // 15 W/K · 25 K
+    expect(designHeatLoadW(50, 21, -10)).toBe(1550);
+    expect(designHeatLoadW(12, 20, -5)).toBe(300);
+  });
+
+  it('wird ohne Temperaturdifferenz nicht negativ', () => {
+    expect(designHeatLoadW(50, 20, 20)).toBe(0);
+    expect(designHeatLoadW(50, 18, 20)).toBe(0);
+  });
+
+  it('ist die Umkehrung der Umrechnung Heizlast → Wärmeabfluss', () => {
+    // Eingabe einer Heizlast rechnet in den Wärmeabfluss um: Û = Q / ΔT
+    const deltaT = 20 - (-5);
+    const u = 1500 / deltaT;
+    expect(designHeatLoadW(u, 20, -5)).toBeCloseTo(1500, 9);
   });
 });

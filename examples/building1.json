@@ -26,8 +26,8 @@
       "id": "tee-0",
       "type": "tee",
       "position": {
-        "x": 610,
-        "y": -120
+        "x": 660,
+        "y": -100
       },
       "data": {
         "label": "SZ"
@@ -43,22 +43,24 @@
       "id": "radiator-0",
       "type": "radiator",
       "position": {
-        "x": 790,
+        "x": 820,
         "y": -250
       },
       "data": {
         "label": "HK Schlafzimmer 1",
         "nominalPower": 943,
         "kVs": 0.5,
-        "targetTemp": 20,
+        "targetTemp": 19,
         "proportionalBand": 2,
         "roomStartTemp": 18,
         "roomHeatCapacity": 500,
-        "roomHeatLoss": 15
+        "roomHeatLoss": 10,
+        "valveType": "AV9",
+        "valvePreset": 5
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -74,15 +76,17 @@
         "label": "HK Schlafzimmer 2",
         "nominalPower": 2691,
         "kVs": 1.3,
-        "targetTemp": 20,
+        "targetTemp": 19.5,
         "proportionalBand": 2,
         "roomStartTemp": 18,
         "roomHeatCapacity": 400,
-        "roomHeatLoss": 30
+        "roomHeatLoss": 35,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -115,15 +119,17 @@
         "label": "HK WZ2",
         "nominalPower": 1980,
         "kVs": 1,
-        "targetTemp": 20,
+        "targetTemp": 23,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 17.7,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 40
+        "roomHeatLoss": 40,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -173,15 +179,17 @@
         "label": "HK WZ",
         "nominalPower": 3532,
         "kVs": 1,
-        "targetTemp": 20,
+        "targetTemp": 24,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 48
+        "roomHeatLoss": 48,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -197,15 +205,17 @@
         "label": "HK Küche",
         "nominalPower": 1682,
         "kVs": 1,
-        "targetTemp": 20,
+        "targetTemp": 22,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 19.8,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 33
+        "roomHeatLoss": 33,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -221,15 +231,17 @@
         "label": "EG Flur",
         "nominalPower": 1418,
         "kVs": 0.15,
-        "targetTemp": 20,
+        "targetTemp": 18.5,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 18,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 13
+        "roomHeatLoss": 13,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -281,15 +293,17 @@
         "label": "OG Bad",
         "nominalPower": 2345,
         "kVs": 0.607,
-        "targetTemp": 20,
+        "targetTemp": 22,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 19.8,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 36
+        "roomHeatLoss": 36,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -305,15 +319,17 @@
         "label": "OG Balkonzimmer",
         "nominalPower": 2186,
         "kVs": 0.6,
-        "targetTemp": 20,
+        "targetTemp": 22,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 30
+        "roomHeatLoss": 30,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -327,7 +343,7 @@
       },
       "data": {
         "label": "Wärmequelle",
-        "supplyTemp": 45
+        "supplyTemp": 50
       },
       "measured": {
         "width": 148,
@@ -347,15 +363,17 @@
         "label": "EG Bad",
         "nominalPower": 1684,
         "kVs": 1,
-        "targetTemp": 20,
+        "targetTemp": 24,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
-        "roomHeatLoss": 28
+        "roomHeatLoss": 28,
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -374,7 +392,7 @@
         "kvsJunction": 1.53
       },
       "measured": {
-        "width": 71,
+        "width": 72,
         "height": 56
       },
       "selected": false,
@@ -408,18 +426,20 @@
         "label": "OG Arbeitszimmer",
         "nominalPower": 2354,
         "kVs": 0.6,
-        "targetTemp": 20,
+        "targetTemp": 21.5,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 30,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 7
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
-      "selected": true,
+      "selected": false,
       "dragging": false
     },
     {
@@ -433,16 +453,18 @@
         "label": "OG Helena",
         "nominalPower": 3868,
         "kVs": 1.2,
-        "targetTemp": 20,
+        "targetTemp": 22,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 50,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -451,8 +473,8 @@
       "id": "tee-1790249750762",
       "type": "tee",
       "position": {
-        "x": -410,
-        "y": 420
+        "x": -440,
+        "y": 270
       },
       "data": {
         "label": "Abzweig im DG",
@@ -463,7 +485,8 @@
         "width": 112,
         "height": 56
       },
-      "selected": false
+      "selected": false,
+      "dragging": false
     },
     {
       "id": "radiator-1790249750763",
@@ -476,16 +499,18 @@
         "label": "DG Bad",
         "nominalPower": 900,
         "kVs": 1,
-        "targetTemp": 20,
+        "targetTemp": 22,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 20,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -501,16 +526,18 @@
         "label": "DG Flur",
         "nominalPower": 2345,
         "kVs": 0.7,
-        "targetTemp": 20,
+        "targetTemp": 22,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 18,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 50,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -519,11 +546,13 @@
       "id": "tee-1790249750765",
       "type": "tee",
       "position": {
-        "x": -510,
-        "y": 640
+        "x": -520,
+        "y": 730
       },
       "data": {
-        "label": "Abzweig bei Friederike"
+        "label": "Abzweig bei Friederike",
+        "pressureLossMode": "zeta",
+        "kvsJunction": 2.236
       },
       "measured": {
         "width": 162,
@@ -543,16 +572,18 @@
         "label": "DG Friederike",
         "nominalPower": 2354,
         "kVs": 0.6,
-        "targetTemp": 20,
+        "targetTemp": 21,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 20,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 4
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -568,16 +599,18 @@
         "label": "DG Amelie",
         "nominalPower": 1508,
         "kVs": 0.681,
-        "targetTemp": 20,
+        "targetTemp": 21.5,
         "proportionalBand": 2,
-        "roomStartTemp": 15,
+        "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 20,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 7
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
       "selected": false,
       "dragging": false
@@ -593,18 +626,20 @@
         "label": "Spitzboden",
         "nominalPower": 1514,
         "kVs": 1,
-        "targetTemp": 20,
+        "targetTemp": 19,
         "proportionalBand": 2,
         "roomStartTemp": 15,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 50,
-        "externalHeatSourceIds": []
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 9
       },
       "measured": {
         "width": 164,
-        "height": 188
+        "height": 206
       },
-      "selected": false
+      "selected": true
     }
   ],
   "edges": [
@@ -945,7 +980,7 @@
     }
   ],
   "globalParams": {
-    "outsideTemp": -5,
+    "outsideTemp": -12,
     "simDuration": 36000,
     "timeStep": 60,
     "valveActuatorTime": 1800,
@@ -953,6 +988,95 @@
     "kvsMaxDpRadiator": 10000,
     "kvsMaxFlowRadiator": 0.2,
     "kvsMinSpread": 3,
-    "externalHeatSources": []
+    "externalHeatSources": [],
+    "kvsSnapshots": [
+      {
+        "id": "kvs-basis",
+        "name": "Basis (geladen)",
+        "settings": {
+          "radiator-0": {
+            "kVs": 0.5,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1": {
+            "kVs": 1.3,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665373": {
+            "kVs": 1,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665376": {
+            "kVs": 1,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665377": {
+            "kVs": 1,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665379": {
+            "kVs": 0.15,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665382": {
+            "kVs": 0.607,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665383": {
+            "kVs": 0.6,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1789623665388": {
+            "kVs": 1,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750760": {
+            "kVs": 0.6,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750761": {
+            "kVs": 1.2,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750763": {
+            "kVs": 1,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750764": {
+            "kVs": 0.7,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750766": {
+            "kVs": 0.6,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750767": {
+            "kVs": 0.681,
+            "targetTemp": 20,
+            "valveType": ""
+          },
+          "radiator-1790249750768": {
+            "kVs": 1,
+            "targetTemp": 20,
+            "valveType": ""
+          }
+        }
+      }
+    ],
+    "kvsDesignDeviationK": 1.5
   }
 }

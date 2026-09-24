@@ -23,7 +23,12 @@ import type {
 import { createDefrostEvent } from '../types';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
-import { computeRadiatorHeat } from '../engine/thermodynamics';
+import { computeRadiatorHeat, designHeatLoadW } from '../engine/thermodynamics';
+import { radiatorValveKv, radiatorValveOpening } from '../engine/hydraulics';
+import {
+  DEFAULT_DESIGN_DEVIATION_K, VALVE_INSERTS, getValveInsert,
+  valveKvsAt, valvePresets,
+} from '../utils/valveInserts';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
 import { DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN } from '../engine/bufferStorage';
@@ -51,17 +56,25 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
+/**
+ * Grenzen des Wärmeabflusses [W/K]. Sie begrenzen auch die Heizlast-Eingabe
+ * (Heizlast = Wärmeabfluss × ΔT), damit beide Felder denselben Wertebereich
+ * abbilden.
+ */
+const HEAT_LOSS_MIN = 1;
+const HEAT_LOSS_MAX = 1000;
+
 function NumInput({
-  value, onChange, min, max, step = 0.1, unit,
+  value, onChange, min, max, step = 0.1, unit, disabled,
 }: {
   value: number; onChange: (v: number) => void;
-  min?: number; max?: number; step?: number; unit?: string;
+  min?: number; max?: number; step?: number; unit?: string; disabled?: boolean;
 }) {
   return (
     <div className="flex items-center gap-1">
       <NumberInput
-        value={value} onChange={onChange} min={min} max={max} step={step}
-        className="nodrag flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+        value={value} onChange={onChange} min={min} max={max} step={step} disabled={disabled}
+        className="nodrag flex-1 min-w-0 border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400 disabled:bg-gray-100 disabled:text-gray-400"
       />
       {unit && <span className="text-xs text-gray-400 shrink-0">{unit}</span>}
     </div>
@@ -378,6 +391,70 @@ interface CurvePoint {
   );
 });
 
+/** Ein Punkt der Ventileinsatz-Kennlinie (kV über der Regelabweichung). */
+interface ValveCurvePoint {
+  dev: number;
+  kv: number;
+}
+
+/**
+ * kV-Kennlinie des Ventileinsatzes über der Regelabweichung (T_Soll − T_Raum).
+ *
+ * Wie `RadiatorCurveChart` bewusst `memo` + `isAnimationActive={false}`: teure
+ * Recharts-Renders gehören nicht in den dringenden Renderdurchlauf eines
+ * Klick-Handlers.
+ */
+const ValveCurveChart = memo(function ValveCurveChart({
+  curveData, designDeviation, operatingDeviation,
+}: {
+  curveData: ValveCurvePoint[];
+  designDeviation: number;
+  operatingDeviation: number;
+}) {
+  const showOperating = operatingDeviation > 0 && operatingDeviation <= 4;
+  return (
+    <ResponsiveContainer width="100%" height={120}>
+      <ComposedChart data={curveData} margin={{ top: 6, right: 10, left: -24, bottom: 4 }}>
+        <CartesianGrid strokeDasharray="2 2" stroke="#e5e7eb" />
+        <XAxis
+          dataKey="dev"
+          type="number"
+          domain={[0, 4]}
+          ticks={[0, 1, 2, 3, 4]}
+          tick={{ fontSize: 10, fill: '#6b7280' }}
+          axisLine={{ stroke: '#d1d5db' }}
+          label={{ value: 'Regelabweichung (K)', position: 'insideBottom', offset: -2, fontSize: 9 }}
+        />
+        <YAxis
+          tick={{ fontSize: 10, fill: '#0d9488' }}
+          axisLine={{ stroke: '#0d9488' }}
+          label={{ value: 'kV (m³/h)', angle: -90, position: 'insideLeft', fontSize: 9, fill: '#0d9488' }}
+        />
+        <Tooltip
+          formatter={v => [`${Number(v ?? 0).toFixed(3)} m³/h`, 'kV']}
+          labelFormatter={v => `Regelabweichung ${v} K`}
+          contentStyle={{ fontSize: 11 }}
+        />
+        <Line type="monotone" dataKey="kv" stroke="#0d9488" strokeWidth={2} dot={false} isAnimationActive={false} />
+        <ReferenceLine
+          x={designDeviation}
+          stroke="#f59e0b"
+          strokeDasharray="4 2"
+          label={{ value: `Auslegung ${designDeviation} K`, position: 'insideTopLeft', fontSize: 9, fill: '#b45309' }}
+        />
+        {showOperating && (
+          <ReferenceLine
+            x={operatingDeviation}
+            stroke="#6b7280"
+            strokeDasharray="4 4"
+            label={{ value: `ΔT ${operatingDeviation.toFixed(1)} K`, position: 'insideBottomRight', fontSize: 9, fill: '#374151' }}
+          />
+        )}
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+});
+
 function RadiatorPanel({
   nodeId, data, onUpdate, supplyTemp, outsideTemp, globalParams,
 }: {
@@ -397,10 +474,53 @@ function RadiatorPanel({
   const simRad = timeline.point?.radiators.find(r => r.nodeId === nodeId);
   const roomTempActual = simRad?.roomTemp ?? data.roomStartTemp;
 
+  // ── Ventileinsatz ────────────────────────────────────────────────────────
+  const insert = getValveInsert(data.valveType);
+  const designDeviation = globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K;
+  const preset = insert ? (data.valvePreset ?? insert.presetCount) : 1;
+  // Wirksamer kV-Wert und Öffnungsgrad – identisch zur Engine-Berechnung
+  // (`radiatorValveKv`/`radiatorValveOpening`), damit die Anzeige nie von der
+  // Simulation abweicht.
+  const valveDeviationNow = data.targetTemp - roomTempActual;
+  const valveKvNow = radiatorValveKv(data, roomTempActual);
+  const valveOpeningNow = radiatorValveOpening(data, roomTempActual);
+
+  const valveInputs = useMemo(
+    () => ({ typeId: insert?.id ?? '', preset, designDeviation }),
+    [insert?.id, preset, designDeviation]
+  );
+  const valveIn = useDeferredValue(valveInputs);
+  const valveCurveData = useMemo(() => {
+    const ins = getValveInsert(valveIn.typeId);
+    if (!ins) return [] as ValveCurvePoint[];
+    const steps = 40;
+    return Array.from({ length: steps + 1 }, (_, i) => {
+      const dev = (ins.fullOpenDeviationK * i) / steps;
+      return {
+        dev: Math.round(dev * 100) / 100,
+        kv: Math.round(valveKvsAt(ins, valveIn.preset, dev) * 1000) / 1000,
+      };
+    });
+  }, [valveIn]);
+
   // Build Q(flow) and T_RL(flow) curve using actual room temperature
   const T_room = roomTempActual;
   const T_VL = supplyTemp;
-  const Q_req = data.roomHeatLoss * Math.max(0, data.targetTemp - outsideTemp);
+  const Q_req = designHeatLoadW(data.roomHeatLoss, data.roomStartTemp, outsideTemp);
+
+  // Heizlast: Q = Û · (T_Raum − T_außen), bezogen auf die **Starttemperatur** des
+  // Raums (dieselbe Bezugsgröße wie im statischen Abgleich). Sie ist eine reine
+  // Anzeige-/Eingabehilfe für denselben Zustandswert (`roomHeatLoss`): Eingabe
+  // einer Heizlast rechnet in den Wärmeabfluss um, umgekehrt folgt die Heizlast
+  // immer aus dem Wärmeabfluss.
+  const heatLoadDeltaK = data.roomStartTemp - outsideTemp;
+  const heatLoadW = Math.round(Q_req);
+  const setHeatLoad = (w: number) => {
+    if (!(heatLoadDeltaK > 0)) return;
+    const u = w / heatLoadDeltaK;
+    const clamped = Math.min(HEAT_LOSS_MAX, Math.max(HEAT_LOSS_MIN, u));
+    onUpdate({ roomHeatLoss: Math.round(clamped * 1000) / 1000 });
+  };
 
   // Kurvenparameter laufen über `useDeferredValue`: React zeichnet zuerst die
   // (billige) Knotenauswahl und die Eingabefelder, das teure Diagramm zieht
@@ -456,9 +576,6 @@ function RadiatorPanel({
         <Field label="Normleistung (75/65/20 °C)">
           <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
         </Field>
-        <Field label="Ventil kVs">
-          <NumInput value={data.kVs} onChange={v => onUpdate({ kVs: v })} min={0.01} max={5} step={0.01} unit="m³/h" />
-        </Field>
         <Field label="Exponent n (EN 442)">
           <NumInput value={data.exponent ?? 1.3} onChange={v => onUpdate({ exponent: v })} min={1.0} max={2.0} step={0.05} />
         </Field>
@@ -467,9 +584,73 @@ function RadiatorPanel({
         <Field label="Zieltemperatur">
           <NumInput value={data.targetTemp} onChange={v => onUpdate({ targetTemp: v })} min={12} max={28} step={0.5} unit="°C" />
         </Field>
-        <Field label="Proportionalbereich">
-          <NumInput value={data.proportionalBand} onChange={v => onUpdate({ proportionalBand: v })} min={1} max={5} step={0.5} unit="K" />
+        <Field label="Ventileinsatz">
+          <select
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+            value={data.valveType ?? ''}
+            onChange={e => {
+              const id = e.target.value;
+              if (!id) { onUpdate({ valveType: undefined, valvePreset: undefined }); return; }
+              const ins = getValveInsert(id);
+              onUpdate({ valveType: id, valvePreset: data.valvePreset ?? ins?.presetCount ?? 1 });
+            }}
+          >
+            <option value="">— Altdaten (konstanter kV) —</option>
+            {VALVE_INSERTS.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
         </Field>
+        {insert ? (
+          <>
+            <Field label="Voreinstellung">
+              <select
+                className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+                value={preset}
+                onChange={e => onUpdate({ valvePreset: Number(e.target.value) })}
+              >
+                {valvePresets(insert).map(p => (
+                  <option key={p} value={p}>
+                    {p} — {valveKvsAt(insert, p, designDeviation).toFixed(2)} m³/h bei {designDeviation} K
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="text-xs text-gray-600 space-y-0.5">
+              <div>
+                kV: {insert.curves.map(c => `${c.deviationK} K: ${valveKvsAt(insert, preset, c.deviationK).toFixed(2)}`).join(' · ')}
+                {' · '}voll offen (≥{insert.fullOpenDeviationK} K): {valveKvsAt(insert, preset, insert.fullOpenDeviationK).toFixed(2)}
+              </div>
+              <div>
+                Betrieb: ΔT <span className="tabular-nums">{valveDeviationNow.toFixed(1)}</span> K →
+                {' '}<span className="font-medium text-teal-700">{valveKvNow.toFixed(3)} m³/h</span>
+                {' '}(Öffnung {(valveOpeningNow * 100).toFixed(0)} %)
+              </div>
+              <div className="text-gray-400">
+                Auslegung für {(globalParams.kvsDesignDeviationK ?? designDeviation).toFixed(1)} K Regelabweichung
+              </div>
+            </div>
+            {valveCurveData.length > 0 && (
+              <DeferredChartMount height={120}>
+                <ValveCurveChart
+                  curveData={valveCurveData}
+                  designDeviation={valveIn.designDeviation}
+                  operatingDeviation={valveDeviationNow}
+                />
+              </DeferredChartMount>
+            )}
+            {insert.description && <p className="text-xs text-gray-400">{insert.description}</p>}
+          </>
+        ) : (
+          <>
+            <Field label="Ventil kVs">
+              <NumInput value={data.kVs} onChange={v => onUpdate({ kVs: v })} min={0.01} max={5} step={0.01} unit="m³/h" />
+            </Field>
+            <p className="text-xs text-gray-400">
+              Ohne Ventileinsatz gilt der konstante kV-Wert mit linearem Hub
+              (Proportionalbereich {data.proportionalBand ?? 2} K). Über „⚙ Voreinstellungen auslegen”
+              im Werkzeugkasten wird allen Heizkörpern ein Ventileinsatz zugewiesen.
+            </p>
+          </>
+        )}
       </Section>
       <Section title="Raummodell">
         <Field label="Starttemperatur">
@@ -479,8 +660,25 @@ function RadiatorPanel({
           <NumInput value={data.roomHeatCapacity} onChange={v => onUpdate({ roomHeatCapacity: v })} min={1} max={1000} step={5} unit="Wh/K" />
         </Field>
         <Field label="Wärmeabfluss">
-          <NumInput value={data.roomHeatLoss} onChange={v => onUpdate({ roomHeatLoss: v })} min={1} max={1000} step={5} unit="W/K" />
+          <NumInput value={data.roomHeatLoss} onChange={v => onUpdate({ roomHeatLoss: v })} min={HEAT_LOSS_MIN} max={HEAT_LOSS_MAX} step={5} unit="W/K" />
         </Field>
+        <Field label="Heizlast (Starttemperatur)">
+          <NumInput
+            value={heatLoadW}
+            onChange={setHeatLoad}
+            min={Math.round(HEAT_LOSS_MIN * heatLoadDeltaK)}
+            max={Math.round(HEAT_LOSS_MAX * heatLoadDeltaK)}
+            step={50}
+            unit="W"
+            disabled={heatLoadDeltaK <= 0}
+          />
+        </Field>
+        <p className="text-xs text-gray-400 -mt-1">
+          {heatLoadDeltaK > 0
+            ? `ΔT = ${heatLoadDeltaK.toFixed(1)} K (Start ${data.roomStartTemp.toFixed(1)} °C − Außen ${outsideTemp.toFixed(1)} °C) · `
+              + 'Eingabe rechnet in den Wärmeabfluss um (Û = Heizlast / ΔT).'
+            : 'Starttemperatur liegt nicht über der Außentemperatur – keine Heizlast.'}
+        </p>
       </Section>
       {globalParams.externalHeatSources.length > 0 && (
         <Section title="Fremdwärmequellen">

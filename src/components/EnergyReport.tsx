@@ -1,4 +1,5 @@
 import type { SimulationResult, EnergyBalance } from '../engine/simulation';
+import { designHeatLoadW } from '../engine/thermodynamics';
 import type { HydraNode, RadiatorData, HeatGeneratorData, BufferData, BufferSourceData, GlobalParams } from '../types';
 
 // ── COP / SPF calculation ────────────────────────────────────────────────────
@@ -76,7 +77,7 @@ export function computeEnergyReport(
   const radiators: RadiatorEnergyRow[] = radNodes.map(n => {
     const d = n.data as RadiatorData;
     const delivered = deliveredByRad.get(n.id) ?? 0;
-    const theoretical = d.roomHeatLoss * Math.max(0, d.targetTemp - outsideTemp) * simDurationH;
+    const theoretical = designHeatLoadW(d.roomHeatLoss, d.roomStartTemp, outsideTemp) * simDurationH;
     const overheating = delivered - theoretical;
 
     // Wann erreicht der Raum erstmals den Sollwert (innerhalb der Toleranz)?

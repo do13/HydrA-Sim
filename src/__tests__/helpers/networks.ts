@@ -17,8 +17,8 @@ export const appInitial: Net = {
     { id: 'source-0', type: 'source', position: { x: 60, y: 210 }, data: { label: 'Wärmequelle', supplyTemp: 50 } },
     { id: 'pump-0', type: 'pump', position: { x: 270, y: 210 }, data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5, maxHead: 6, maxPower: 40 } },
     { id: 'tee-0', type: 'tee', position: { x: 490, y: 222 }, data: { label: 'T-Stück' } },
-    { id: 'radiator-0', type: 'radiator', position: { x: 660, y: 110 }, data: { label: 'HK Wohnzimmer', nominalPower: 1500, kVs: 0.4, targetTemp: 20, proportionalBand: 2, roomStartTemp: 18, roomHeatCapacity: 500, roomHeatLoss: 15 } },
-    { id: 'radiator-1', type: 'radiator', position: { x: 490, y: 390 }, data: { label: 'HK Schlafzimmer', nominalPower: 1000, kVs: 0.3, targetTemp: 20, proportionalBand: 2, roomStartTemp: 18, roomHeatCapacity: 400, roomHeatLoss: 12 } },
+    { id: 'radiator-0', type: 'radiator', position: { x: 660, y: 110 }, data: { label: 'HK Wohnzimmer', nominalPower: 1500, kVs: 0.4, targetTemp: 21, proportionalBand: 2, roomStartTemp: 20, roomHeatCapacity: 500, roomHeatLoss: 15 } },
+    { id: 'radiator-1', type: 'radiator', position: { x: 490, y: 390 }, data: { label: 'HK Schlafzimmer', nominalPower: 1000, kVs: 0.3, targetTemp: 21, proportionalBand: 2, roomStartTemp: 20, roomHeatCapacity: 400, roomHeatLoss: 12 } },
   ] as HydraNode[],
   edges: [
     { id: 'pipe-0', source: 'source-0', target: 'pump-0', type: 'pipe', data: { innerDiameter: 20, length: 2 } },

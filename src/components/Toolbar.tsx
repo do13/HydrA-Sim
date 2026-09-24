@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { ExternalHeatModal } from './ExternalHeatModal';
-import type { GlobalParams, HydraNodeKind } from '../types';
+import type { GlobalParams, HydraNodeKind, KvsSnapshot } from '../types';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
+import { DEFAULT_DESIGN_DEVIATION_K } from '../utils/valveInserts';
 import { NumberInput } from './NumberInput';
 
 const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: string }[] = [
@@ -21,7 +22,7 @@ interface ToolbarProps {
   onComputeKvs: () => void;
   onGenerateShareLink: () => void;
   onCreateKvsSnapshot: (name: string) => void;
-  onApplyKvsSnapshot: (values: Record<string, number>) => void;
+  onApplyKvsSnapshot: (snapshot: KvsSnapshot) => void;
 }
 
 function NumField({
@@ -127,8 +128,19 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
       </div>
 
       <div className="border-t border-gray-200 mt-1 pt-3 space-y-2.5">
-        <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">kVs Berechnung</h3>
-        <p className="text-xs text-gray-400 -mt-1">Grenzen für automatischen kVs-Abgleich</p>
+        <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">Ventilauslegung</h3>
+        <p className="text-xs text-gray-400 -mt-1">Grenzen und Regeldifferenz für die Auslegung</p>
+        <NumField
+          label="Auslegungs-Regeldifferenz"
+          value={globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K}
+          onChange={v => onUpdateGlobal({ kvsDesignDeviationK: v })}
+          min={0.5} max={4} step={0.5}
+          unit="K"
+        />
+        <p className="text-xs text-gray-400 -mt-1">
+          Raumtemperatur, bei der die Voreinstellung den Auslegungsvolumenstrom liefern muss
+          (= bleibende Regelabweichung)
+        </p>
         <NumField
           label="Max. Δp Heizfläche"
           value={paToMbar(globalParams.kvsMaxDpRadiator)}
@@ -153,9 +165,9 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
         <button
           onClick={onComputeKvs}
           className="w-full bg-violet-600 hover:bg-violet-500 text-white font-semibold py-1.5 rounded-lg text-sm transition-colors"
-          title="kVs aller Heizkörper auf Auslegungspunkt setzen"
+          title="Ventileinsatz und Voreinstellung aller Heizkörper auf den Auslegungspunkt setzen"
         >
-          ⚙ kVs berechnen
+          ⚙ Voreinstellungen auslegen
         </button>
       </div>
 
@@ -175,7 +187,9 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
 
       <div className="border-t border-gray-200 mt-1 pt-3 space-y-2">
         <h3 className="text-xs font-bold text-gray-500 uppercase tracking-wider">kVs-Snapshots</h3>
-        <p className="text-xs text-gray-400 -mt-1">Mehrere kVs-Zustände speichern</p>
+        <p className="text-xs text-gray-400 -mt-1">
+          Zieltemperatur, Ventileinsatz, kV-Wert und Voreinstellung speichern
+        </p>
 
         {/* Existing snapshots */}
         <div className="flex gap-1">
@@ -192,10 +206,10 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
         </div>
         <div className="flex gap-1">
           <button
-            onClick={() => selectedSnapshot && onApplyKvsSnapshot(selectedSnapshot.values)}
+            onClick={() => selectedSnapshot && onApplyKvsSnapshot(selectedSnapshot)}
             disabled={!selectedSnapshot}
             className="nodrag flex-1 bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white font-semibold py-1 rounded text-xs transition-colors"
-            title="Gespeicherte kVs-Werte auf alle Heizkörper laden"
+            title="Gespeicherte Zieltemperatur, Ventileinsatz, kV-Wert und Voreinstellung auf alle Heizkörper laden"
           >
             ↓ Laden
           </button>
@@ -223,7 +237,7 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
             onClick={handleCreate}
             disabled={!newSnapshotName.trim()}
             className="nodrag px-2 bg-violet-500 hover:bg-violet-400 disabled:opacity-40 text-white font-semibold py-1 rounded text-xs transition-colors"
-            title="Aktuellen kVs-Zustand als Snapshot speichern"
+            title="Aktuelle Ventil-/Thermostat-Einstellungen aller Heizkörper als Snapshot speichern"
           >
             ↑
           </button>

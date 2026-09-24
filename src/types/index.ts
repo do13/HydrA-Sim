@@ -37,10 +37,25 @@ export type RadiatorData = Record<string, unknown> & {
   label: string;
   description?: string; // optional description shown in properties panel
   nominalPower: number; // W at 75/65/20 °C
-  kVs: number; // m³/h (fully open valve)
+  /**
+   * kV-Wert [m³/h] des Ventils bei voller Öffnung.
+   * Gilt nur, solange **kein** Ventileinsatz gewählt ist (Altdaten) – dann wird
+   * er wie bisher mit dem linearen Hub verrechnet. Mit `valveType` ergibt sich
+   * der wirksame kV-Wert ausschließlich aus der Ventileinsatzkennlinie
+   * (Voreinstellung + Regelabweichung), siehe `utils/valveInserts.ts`.
+   */
+  kVs: number;
+  /** Ventileinsatz-Typ, z. B. 'AV9' (siehe `VALVE_INSERTS`). */
+  valveType?: string;
+  /** Voreinstellung des Ventileinsatzes (1..presetCount). */
+  valvePreset?: number;
   exponent?: number; // EN 442 exponent, default 1.3
   targetTemp: number; // °C, 12–28
-  proportionalBand: number; // K, 1–5
+  /**
+   * @deprecated Durch die Ventileinsatzkennlinie ersetzt. Wird nur noch für
+   * Altdaten ohne `valveType` ausgewertet (linearer Hub).
+   */
+  proportionalBand?: number; // K, 1–5
   roomStartTemp: number; // °C
   roomHeatCapacity: number; // Wh/K
   roomHeatLoss: number; // W/K
@@ -217,12 +232,34 @@ export type PipeEdgeData = Edge<PipeData>;
 export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator' | 'buffer-source'
                            | 'heat-generator' | 'buffer' | 'flow-bypass';
 
-/** Named snapshot of all radiator kVs values in a project. */
+/**
+ * Ventil-/Thermostat-Einstellung eines Heizkörpers.
+ *
+ * Beschreibt die **Kombination**, die zusammen den wirksamen kV-Wert und die
+ * Regelcharakteristik bestimmt: Thermostat-Zieltemperatur, Ventileinsatz,
+ * kV-Wert (Altdaten ohne Ventileinsatz) und Voreinstellung.
+ */
+export type ValveSettingSnapshot = {
+  /** kV-Wert [m³/h] des Ventils (gilt, solange kein Ventileinsatz gewählt ist). */
+  kVs: number;
+  /** Thermostat-Zieltemperatur [°C]. */
+  targetTemp: number;
+  /** Ventileinsatz-Typ, z. B. 'AV9'. */
+  valveType?: string;
+  /** Voreinstellung des Ventileinsatzes (1..presetCount). */
+  valvePreset?: number;
+};
+
+/** Benannter Satz von Ventil-/Thermostat-Einstellungen aller Heizkörper. */
 export type KvsSnapshot = {
   id: string;
   name: string;
-  /** Map from radiator nodeId → kVs [m³/h]. */
-  values: Record<string, number>;
+  /** Einstellungen je Heizkörper: nodeId → Einstellung. */
+  settings?: Record<string, ValveSettingSnapshot>;
+  /** @deprecated Alte Snapshots speicherten nur kVs … */
+  values?: Record<string, number>;
+  /** @deprecated … und die Voreinstellung getrennt. */
+  presets?: Record<string, number>;
 };
 
 export interface GlobalParams {
@@ -235,6 +272,12 @@ export interface GlobalParams {
   kvsMaxDpRadiator: number; // Pa
   kvsMaxFlowRadiator: number; // m³/h
   kvsMinSpread: number; // K
+  /**
+   * Regelabweichung (T_Soll − T_Raum), für die die Ventilvoreinstellung
+   * ausgelegt wird [K]. Entspricht der bleibenden Regelabweichung im
+   * stationären Zustand. Standard 2 K.
+   */
+  kvsDesignDeviationK?: number;
   externalHeatSources: ExternalHeatSource[];
   kvsSnapshots?: KvsSnapshot[];
 }
@@ -280,9 +323,9 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           label: 'Heizkörper',
           nominalPower: 1500,
           kVs: 0.4,
-          targetTemp: 20,
+          targetTemp: 21,
           proportionalBand: 2,
-          roomStartTemp: 15,
+          roomStartTemp: 20,
           roomHeatCapacity: 50,
           roomHeatLoss: 50,
           externalHeatSourceIds: [],

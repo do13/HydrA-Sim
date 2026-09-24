@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "name": "Ventileinsätze AV9",
+  "nodes": [
+    {
+      "id": "source-0",
+      "type": "source",
+      "position": { "x": 0, "y": 50 },
+      "data": {
+        "label": "Wärmequelle",
+        "supplyTemp": 70
+      }
+    },
+    {
+      "id": "pump-0",
+      "type": "pump",
+      "position": { "x": 150, "y": 50 },
+      "data": {
+        "label": "Pumpe",
+        "mode": "constant-pressure",
+        "constantPressure": 10000,
+        "constantFlow": 0.5,
+        "maxHead": 6,
+        "maxPower": 40,
+        "applyCurveLimit": false
+      }
+    },
+    {
+      "id": "tee-0",
+      "type": "tee",
+      "position": { "x": 300, "y": 50 },
+      "data": {
+        "label": "Verteiler"
+      }
+    },
+    {
+      "id": "radiator-0",
+      "type": "radiator",
+      "position": { "x": 480, "y": 0 },
+      "data": {
+        "label": "Wohnzimmer (groß)",
+        "description": "Große Heizfläche mit hohem Bedarf: Ventil weiter voreingestellt (AV9/6), damit der Auslegungsvolumenstrom durchkommt.",
+        "nominalPower": 3000,
+        "kVs": 0.4,
+        "valveType": "AV9",
+        "valvePreset": 6,
+        "exponent": 1.3,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 18,
+        "roomHeatCapacity": 300,
+        "roomHeatLoss": 100,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "radiator-1",
+      "type": "radiator",
+      "position": { "x": 480, "y": 160 },
+      "data": {
+        "label": "Kinderzimmer (klein)",
+        "description": "Kleinere Heizfläche mit geringerem Bedarf: Ventil enger voreingestellt (AV9/4) – so erreichen beide Räume dieselbe Temperatur.",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "valveType": "AV9",
+        "valvePreset": 4,
+        "exponent": 1.3,
+        "targetTemp": 20,
+        "proportionalBand": 2,
+        "roomStartTemp": 18,
+        "roomHeatCapacity": 200,
+        "roomHeatLoss": 50,
+        "externalHeatSourceIds": []
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "pipe-0",
+      "source": "source-0",
+      "target": "pump-0",
+      "type": "pipe",
+      "data": { "innerDiameter": 20, "length": 2 }
+    },
+    {
+      "id": "pipe-1",
+      "source": "pump-0",
+      "target": "tee-0",
+      "type": "pipe",
+      "data": { "innerDiameter": 20, "length": 4 }
+    },
+    {
+      "id": "pipe-2",
+      "source": "tee-0",
+      "target": "radiator-0",
+      "type": "pipe",
+      "data": { "innerDiameter": 15, "length": 6 }
+    },
+    {
+      "id": "pipe-3",
+      "source": "tee-0",
+      "target": "radiator-1",
+      "type": "pipe",
+      "data": { "innerDiameter": 15, "length": 8 }
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -5,
+    "simDuration": 43200,
+    "timeStep": 60,
+    "valveActuatorTime": 600,
+    "designSupplyTemp": 70,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 3,
+    "kvsDesignDeviationK": 2,
+    "externalHeatSources": []
+  }
+}

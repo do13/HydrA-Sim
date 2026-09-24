@@ -1,4 +1,4 @@
-import { solveHydraulics, thermostatPos } from './hydraulics';
+import { solveHydraulics, radiatorValveOpening } from './hydraulics';
 import { computeRadiatorHeat, getExternalHeatPowerAtTime } from './thermodynamics';
 import { discoverTopology } from './topology';
 import {
@@ -289,8 +289,10 @@ export function runSimulation(
     }
 
     // 2. Valve positions: thermostat for radiators, flow-based for bypass valves
+    //    Mit Ventileinsatz stammt der Öffnungsgrad aus der Einsatzkennlinie
+    //    (Regelabweichung am gefilterten Sensor), sonst aus dem Proportionalbereich.
     const valvePositions = new Map<string, number>(
-      radiatorNodes.map(n => [n.id, thermostatPos(n.data as RadiatorData, sensedTemp.get(n.id)!)])
+      radiatorNodes.map(n => [n.id, radiatorValveOpening(n.data as RadiatorData, sensedTemp.get(n.id)!)])
     );
     for (const bn of bypassNodes) {
       const d = bn.data as FlowBypassData;
@@ -302,7 +304,8 @@ export function runSimulation(
 
     // 3. Hydraulic solve
     const hydraulics = solveHydraulics(nodes, edges, roomTemps, {
-      supplyTemp, valvePositions, generatorFlow: primaryFlowM3h,
+      supplyTemp, valvePositions, thermostatTemps: sensedTemp,
+      generatorFlow: primaryFlowM3h,
       generatorPumpBoostPercent: defrost.pumpBoostPercent,
     });
     if (hydraulics.error && step === 0) return { result: [], truncated: false, error: hydraulics.error };
