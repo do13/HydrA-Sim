@@ -83,8 +83,8 @@ export interface ValveInsert {
  *   Reihenwiderstandsmodell abgeleitet, siehe `valveFullOpenKvs`)
  */
 const AV9: ValveInsert = {
-  id: 'AV9',
-  name: 'AV9',
+  id: 'OventropAV9',
+  name: 'Oventrop AV9',
   description: '9 Voreinstellstufen, voll offen (Voreinstellung 9) 1,2 m³/h',
   presetCount: 9,
   curves: [
@@ -131,7 +131,7 @@ const RA_N_FULL_OPEN: (number | null)[] = [null, null, null, null, null, null, n
 const DANFOSS_RA_N: ValveInsert = {
   id: 'DanfossRAN',
   name: 'Danfoss RA-N',
-  description: '8 Voreinstellstufen, voll offen (Voreinstellung 8) 0,90 m³/h',
+  description: '8 Voreinstellstufen 1-7, N, voll offen (Voreinstellung 8) 0,90 m³/h',
   presetCount: 8,
   curves: RA_N_CURVES,
   fullOpenDeviationK: 4,
