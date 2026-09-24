@@ -53,9 +53,15 @@ Der wirksame $k_V$-Wert ergibt sich aus dem **Ventileinsatz** (Typ + Voreinstell
 
 $$k_{V,eff} = k_V(\text{Typ}, \text{Voreinstellung}, \;\Delta T) \qquad \Delta T = T_{Soll} - T_{Raum}$$
 
-Die Werte stammen aus der Ventileinsatz-Datenbank (`src/utils/valveInserts.ts`), zwischen den tabellierten Regelabweichungen wird linear interpoliert: 0 K ⇒ 0 (geschlossen), vollständig geöffnet ab ≈ 4 K. Ein Proportionalbereich als Eingabegröße entfällt; die bleibende Regelabweichung ergibt sich aus Kennlinie, Auslegungs-Regeldifferenz und Volumenstrom. Details: `VALVE_INSERTS.md`.
+Die Werte stammen aus der Ventileinsatz-Datenbank (`src/utils/valveInserts.ts`, Typen: AV9, Danfoss RA-N, Oventrop A, Danfoss RA-DV), zwischen den tabellierten Regelabweichungen wird linear interpoliert: 0 K ⇒ 0 (geschlossen), vollständig geöffnet ab ≈ 4 K. Ein Proportionalbereich als Eingabegröße entfällt; die bleibende Regelabweichung ergibt sich aus Kennlinie, Auslegungs-Regeldifferenz und Volumenstrom. Details: `VALVE_INSERTS.md`.
 
-Auslegung der Voreinstellung: `designValvePresets()` (`src/engine/valveDesign.ts`) wählt je Heizkörper die kleinste Stufe, die den Auslegungsvolumenstrom **bei der eingestellten Auslegungs-Regeldifferenz** durchlässt.
+**Dynamische Ventile** (Differenzdruckregler, z. B. Danfoss RA-DV mit 100 mbar) begrenzen den Volumenstrom zusätzlich:
+
+$$\dot{V} = \min\Big( k_{V,eff} \cdot \sqrt{\tfrac{\Delta p_{verfügbar}}{1\,\text{bar}}},\; k_{V,Einsatz} \cdot \sqrt{\tfrac{\Delta p_{reg}}{1\,\text{bar}}} \Big)$$
+
+Der Regler hält seinen Differenzdruck über dem **Einsatz** konstant, der Durchfluss ist damit druckunabhängig; der überschüssige Druck wird im Regler abgebaut. Das Element **vor** dem Regler (kV-Wert aus dem Datenblatt, beim RA-DV 1,3) beschreibt den volumenstromabhängigen Druckverlust des Reglers selbst – daraus folgt ein mit dem Durchfluss quadratisch steigender Mindest-**Vordruck** $\Delta p_{nötig} = \Delta p_{reg} + (\dot V / k_{V,vor})^2 \cdot 1\,\text{bar}$. Reicht der Vordruck nicht, regelt der Regler nicht und es gilt die Reihenschaltung (beide Schreibweisen sind rechnerisch identisch). Der Solver begrenzt den Zweig hart und passt die Druckverteilung in einer Fixpunkt-Iteration an (nur wenn ein solches Ventil im Netz vorkommt).
+
+Auslegung der Voreinstellung: `designValvePresets()` (`src/engine/valveDesign.ts`) wählt je Heizkörper die kleinste Stufe, die den Auslegungsvolumenstrom **bei der eingestellten Auslegungs-Regeldifferenz** durchlässt (bei geregelten Ventilen über den freigegebenen Volumenstrom).
 
 ### 3.4 Raummodell
 
@@ -105,7 +111,7 @@ Die Pumpe liefert als Randbedingung:
 ```typescript
 interface Node {
   id: string;
-  type: 'pump' | 'tee' | 'radiator' | 'source';
+  type: 'source' | 'pump' | 'tee' | 'radiator' | 'buffer' | 'heat-generator' | 'flow-bypass';
   position: { x: number; y: number };
 }
 
@@ -199,6 +205,10 @@ interface HeatSource {
 **kVs-Snapshots** (Werkzeugkasten, `src/utils/valveSnapshots.ts`): Ein Snapshot speichert je Heizkörper die **Kombination** aus Thermostat-Zieltemperatur, Ventileinsatz, Ventil-kVs und Voreinstellung (nur diese vier Werte zusammen beschreiben den Ventilzustand). Laden setzt alle vier Werte zurück; Heizkörper ohne Eintrag bleiben unverändert. Beim Laden eines Netzes wird automatisch ein „Basis"-Snapshot des geladenen Zustands angelegt. Ältere Snapshots mit nur kV-Werten werden weiterhin gelesen (`values`/`presets`).
 
 **Projekte im lokalen Speicher** (`src/utils/localStore.ts`, `StorageModal`): Neben JSON-Datei und Share-Link lassen sich Projekte im Browser ablegen – **jedes Speichern erzeugt eine neue Version**, alte Fassungen bleiben bis zum Löschen erhalten (einzelne Version oder ganzes Projekt). Titelleiste: „💾 Lokal" speichert, „🗄 Projekte" öffnet die Verwaltung. Details: `LOCAL_STORAGE.md`.
+
+**Startprojekt**: Die Anwendung startet mit dem Standardprojekt aus `examples/hydra-sim-standardprojekt.json` (Name „Standardprojekt", Außentemperatur −12 °C). Netz, globale Parameter und Projektname stammen aus dieser Datei, sie ist damit die einzige Quelle für das Startnetz (Test-Helfer und Regressionsfall lesen dieselbe Datei).
+
+**Knotentypen**: `source`, `pump`, `tee`, `radiator`, `heat-generator`, `buffer` und `flow-bypass`. Der frühere Kombi-Knoten `buffer-source` (Puffer + Erzeuger in einem Knoten) wurde **entfernt**; Altdaten mit diesem Knoten werden nicht mehr unterstützt (Rückwärtskompatibilität bewusst aufgegeben).
 
 ---
 

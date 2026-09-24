@@ -63,8 +63,6 @@ export function terminalsOf(node: HydraNode): Terminal[] {
     }
     case 'source':
       return [t('out', 'out')];
-    case 'buffer-source': // Legacy
-      return [t('out', 'out')];
     case 'tee':
       return [t('a', 'out'), t('b', 'out'), t('out', 'out')];
     case 'radiator':

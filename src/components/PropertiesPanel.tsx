@@ -10,7 +10,6 @@ import type {
   PumpData,
   RadiatorData,
   PipeData,
-  BufferSourceData,
   BufferData,
   HeatGeneratorData,
   FlowBypassData,
@@ -27,7 +26,7 @@ import { computeRadiatorHeat, designHeatLoadW } from '../engine/thermodynamics';
 import { radiatorValveKv, radiatorValveOpening } from '../engine/hydraulics';
 import {
   DEFAULT_DESIGN_DEVIATION_K, VALVE_INSERTS, getValveInsert,
-  valveKvsAt, valvePresets,
+  valveKvsAt, valvePresets, valveRegulatedFlowM3h, valveRequiredUpstreamPressurePa,
 } from '../utils/valveInserts';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
@@ -484,6 +483,16 @@ function RadiatorPanel({
   const valveDeviationNow = data.targetTemp - roomTempActual;
   const valveKvNow = radiatorValveKv(data, roomTempActual);
   const valveOpeningNow = radiatorValveOpening(data, roomTempActual);
+  // Differenzdruckregler (dynamisches Ventil): begrenzt den Durchfluss und
+  // verlangt dafür einen Mindest-Vordruck (Regeldruck + Verlust vor dem Regler)
+  const valveCapNow = insert ? valveRegulatedFlowM3h(insert, preset, valveDeviationNow) : undefined;
+  const valveRefFlowM3h = flowM3h_current ?? valveCapNow ?? 0;
+  const valveRequiredNow = insert
+    ? valveRequiredUpstreamPressurePa(insert, preset, valveDeviationNow, valveRefFlowM3h)
+    : undefined;
+  const valvePressureOk = opPoint === undefined
+    || valveRequiredNow === undefined
+    || opPoint.availablePressurePa >= valveRequiredNow - 1;
 
   const valveInputs = useMemo(
     () => ({ typeId: insert?.id ?? '', preset, designDeviation }),
@@ -607,18 +616,44 @@ function RadiatorPanel({
                 value={preset}
                 onChange={e => onUpdate({ valvePreset: Number(e.target.value) })}
               >
-                {valvePresets(insert).map(p => (
-                  <option key={p} value={p}>
-                    {p} — {valveKvsAt(insert, p, designDeviation).toFixed(2)} m³/h bei {designDeviation} K
-                  </option>
-                ))}
+                {valvePresets(insert).map(p => {
+                  const cap = valveRegulatedFlowM3h(insert, p, designDeviation);
+                  return (
+                    <option key={p} value={p}>
+                      {p} — {valveKvsAt(insert, p, designDeviation).toFixed(2)} m³/h bei {designDeviation} K
+                      {cap !== undefined ? ` (Regler max. ${cap.toFixed(2)} m³/h)` : ''}
+                    </option>
+                  );
+                })}
               </select>
             </Field>
             <div className="text-xs text-gray-600 space-y-0.5">
               <div>
                 kV: {insert.curves.map(c => `${c.deviationK} K: ${valveKvsAt(insert, preset, c.deviationK).toFixed(2)}`).join(' · ')}
-                {' · '}voll offen (≥{insert.fullOpenDeviationK} K): {valveKvsAt(insert, preset, insert.fullOpenDeviationK).toFixed(2)}
+                {' '}· voll offen (≥{insert.fullOpenDeviationK} K): {valveKvsAt(insert, preset, insert.fullOpenDeviationK).toFixed(2)}
+                {insert.upstreamKvs && insert.upstreamKvs.length > 0 && (
+                  <> · vor dem Regler: kV {insert.upstreamKvs.join(' + ')}</>
+                )}
               </div>
+              {valveCapNow !== undefined && (
+                <div className="text-amber-700">
+                  Differenzdruckregler {((insert.regulatedDpPa ?? 0) / 100).toFixed(0)} mbar:
+                  Durchfluss auf max. <span className="font-medium">{valveCapNow.toFixed(3)} m³/h</span> begrenzt
+                  (druckunabhängig)
+                </div>
+              )}
+              {valveRequiredNow !== undefined && (
+                <div className={valvePressureOk ? 'text-gray-500' : 'text-amber-700'}>
+                  Vordruck-Bedarf bei {valveRefFlowM3h.toFixed(3)} m³/h:&nbsp;
+                  <span className="tabular-nums">{paToMbar(valveRequiredNow).toFixed(0)}</span> mbar
+                  {' '}({((insert.regulatedDpPa ?? 0) / 100).toFixed(0)} mbar Regeldruck
+                  {' + '}{paToMbar(valveRequiredNow - (insert.regulatedDpPa ?? 0)).toFixed(0)} mbar Verlust vor dem Regler)
+                  {opPoint !== undefined && (
+                    <> · verfügbar <span className="tabular-nums">{paToMbar(opPoint.availablePressurePa).toFixed(0)}</span> mbar
+                      {valvePressureOk ? ' ✓' : ' – reicht nicht, der Regler kann nicht regeln'}</>
+                  )}
+                </div>
+              )}
               <div>
                 Betrieb: ΔT <span className="tabular-nums">{valveDeviationNow.toFixed(1)}</span> K →
                 {' '}<span className="font-medium text-teal-700">{valveKvNow.toFixed(3)} m³/h</span>
@@ -725,69 +760,6 @@ function RadiatorPanel({
           )}
         </Section>
       )}
-    </>
-  );
-}
-
-function BufferSourcePanel({ data, onUpdate }: { data: BufferSourceData; onUpdate: (p: Record<string, unknown>) => void }) {
-  return (
-    <>
-      <Section title="Bezeichnung & Beschreibung">
-        <Field label="Bezeichnung">
-          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
-        </Field>
-        <Field label="Beschreibung">
-          <TextareaInput 
-            value={data.description || ''} 
-            onChange={v => onUpdate({ description: v || undefined })} 
-            placeholder="Optional: Beschreibung dieses Pufferspeichers"
-          />
-        </Field>
-      </Section>
-      <Section title="Pufferspeicher">
-        <Field label="Speichervolumen">
-          <NumInput value={data.bufferVolume} onChange={v => onUpdate({ bufferVolume: v })} min={50} max={5000} step={50} unit="L" />
-        </Field>
-        <Field label="Schichten">
-          <NumInput value={data.bufferLayers} onChange={v => onUpdate({ bufferLayers: Math.round(v) })} min={3} max={30} step={1} />
-        </Field>
-        <Field label="Starttemperatur">
-          <NumInput value={data.bufferInitTemp} onChange={v => onUpdate({ bufferInitTemp: v })} min={10} max={90} unit="°C" />
-        </Field>
-        <Field label="Wärmeverlust">
-          <NumInput value={data.bufferHeatLoss} onChange={v => onUpdate({ bufferHeatLoss: v })} min={0} max={50} step={0.5} unit="W/K" />
-        </Field>
-        <Field label="Turbulenzfaktor α">
-          <NumInput value={data.turbulenceFactor} onChange={v => onUpdate({ turbulenceFactor: v })} min={0.005} max={0.1} step={0.005} />
-        </Field>
-      </Section>
-      <Section title="Wärmeerzeuger">
-        <Field label="Betriebsart">
-          <select value={data.generatorMode} onChange={e => onUpdate({ generatorMode: e.target.value })}
-            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm">
-            <option value="constant">Konstante Leistung</option>
-            <option value="on-off">Ein/Aus</option>
-          </select>
-        </Field>
-        <Field label={data.generatorMode === 'on-off' ? 'Nennleistung (Ein)' : 'Leistung'}>
-          <NumInput value={data.generatorPower} onChange={v => onUpdate({ generatorPower: v })} min={500} max={50000} step={500} unit="W" />
-        </Field>
-        {data.generatorMode === 'on-off' && (
-          <>
-            <Field label="Einschalttemperatur (Puffer oben)">
-              <NumInput value={data.generatorOnTemp} onChange={v => onUpdate({ generatorOnTemp: v })} min={30} max={80} step={1} unit="°C" />
-            </Field>
-            <Field label="Ausschalttemperatur (Puffer oben)">
-              <NumInput value={data.generatorOffTemp} onChange={v => onUpdate({ generatorOffTemp: v })} min={35} max={90} step={1} unit="°C" />
-            </Field>
-          </>
-        )}
-      </Section>
-      <Section title="Primärpumpe (Legacy)">
-        <Field label="Volumenstrom">
-          <NumInput value={data.primaryFlow} onChange={v => onUpdate({ primaryFlow: v })} min={0.05} max={5} step={0.05} unit="m³/h" />
-        </Field>
-      </Section>
     </>
   );
 }
@@ -1398,13 +1370,6 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
           <TeePanel
             key={selectedNode.id}
             data={selectedNode.data as TeeData}
-            onUpdate={p => onUpdateNode(selectedNode.id, p)}
-          />
-        )}
-        {selectedNode?.type === 'buffer-source' && (
-          <BufferSourcePanel
-            key={selectedNode.id}
-            data={selectedNode.data as BufferSourceData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}

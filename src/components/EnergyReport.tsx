@@ -1,6 +1,6 @@
 import type { SimulationResult, EnergyBalance } from '../engine/simulation';
 import { designHeatLoadW } from '../engine/thermodynamics';
-import type { HydraNode, RadiatorData, HeatGeneratorData, BufferData, BufferSourceData, GlobalParams } from '../types';
+import type { HydraNode, RadiatorData, HeatGeneratorData, BufferData, GlobalParams } from '../types';
 
 // ── COP / SPF calculation ────────────────────────────────────────────────────
 
@@ -141,12 +141,12 @@ export function computeEnergyReport(
   }
 
   // ── Buffer heat loss & energy delta ─────────────────────────────────────
-  const bufNode = nodes.find(n => n.type === 'buffer' || n.type === 'buffer-source');
+  const bufNode = nodes.find(n => n.type === 'buffer');
   let bufferLossWh: number | null = null;
   let bufferEnergyDeltaWh: number | null = null;
 
   if (bufNode && result[0].buffer) {
-    const bufData = bufNode.data as (BufferData | BufferSourceData);
+    const bufData = bufNode.data as BufferData;
     const heatLossUA = (bufData as any).bufferHeatLoss ?? 5; // W/K
     const bufVolumeM3 = ((bufData as any).bufferVolume ?? 200) / 1000; // L → m³
     const RHO_CP = 975 * 4180; // J/(m³·K)

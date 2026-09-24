@@ -1,8 +1,5 @@
 import type { SimulationResult } from '../engine/simulation';
-import type {
-  HydraNode, PipeEdgeData, GlobalParams,
-  BufferSourceData, BufferData, HeatGeneratorData,
-} from '../types';
+import type { HydraNode, PipeEdgeData, GlobalParams } from '../types';
 
 function triggerDownload(content: string, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
@@ -112,106 +109,6 @@ export function parseNetworkJSON(json: string): NetworkExport | null {
   }
 }
 
-/**
- * Migrate legacy buffer-source nodes to separate buffer + heat-generator nodes.
- * Safe to call multiple times; already-migrated networks pass through unchanged.
- */
-export function migrateNetwork(
-  nodes: HydraNode[],
-  edges: PipeEdgeData[]
-): { nodes: HydraNode[]; edges: PipeEdgeData[] } {
-  const legacyNodes = nodes.filter(n => n.type === 'buffer-source');
-  if (legacyNodes.length === 0) return { nodes, edges };
-
-  let idBase = Date.now();
-  const newNodes: HydraNode[] = nodes.filter(n => n.type !== 'buffer-source');
-  const newEdges: PipeEdgeData[] = [...edges];
-
-  for (const legacy of legacyNodes) {
-    const d = legacy.data as BufferSourceData;
-    const bufId  = `buffer-${++idBase}`;
-    const genId  = `heat-generator-${++idBase}`;
-
-    // New buffer node (parallel topology)
-    const bufNode: HydraNode = {
-      id: bufId,
-      type: 'buffer' as const,
-      position: legacy.position,
-      data: {
-        label: d.label,
-        description: (d as any).description,
-        topology: 'parallel',
-        bufferVolume: d.bufferVolume,
-        bufferLayers: d.bufferLayers,
-        bufferInitTemp: d.bufferInitTemp,
-        bufferHeatLoss: d.bufferHeatLoss,
-        turbulenceFactor: d.turbulenceFactor,
-      } as BufferData & Record<string, unknown>,
-    };
-
-    // New heat-generator node (placed to the left of the buffer)
-    const genNode: HydraNode = {
-      id: genId,
-      type: 'heat-generator' as const,
-      position: { x: legacy.position.x - 180, y: legacy.position.y },
-      data: {
-        label: 'Wärmeerzeuger',
-        mode: d.generatorMode === 'on-off' ? 'on-off' : 'constant',
-        maxPower: d.generatorPower,
-        minPower: d.generatorMinPower ?? 0,
-        targetTemp: d.generatorOffTemp ?? 65,
-        proportionalBand: 5,
-        sensor: { type: 'buffer-layer', layerIndex: (d.bufferLayers ?? 10) - 1 },
-        onTemp: d.generatorOnTemp ?? 55,
-        offTemp: d.generatorOffTemp ?? 65,
-        pumpMode: 'constant',
-        pumpMinFlow: d.primaryFlow * 0.3,
-        pumpMaxFlow: d.primaryFlow,
-        pumpConstantFlow: d.primaryFlow,
-        integralTime: 120,
-        lockoutPeriods: [],
-      } as HeatGeneratorData & Record<string, unknown>,
-    };
-
-    newNodes.push(bufNode, genNode);
-
-    // Edge: generator hot-out → buffer prim-top
-    newEdges.push({
-      id: `pipe-gen-top-${++idBase}`,
-      source: genId,
-      sourceHandle: 'hot-out',
-      target: bufId,
-      targetHandle: 'prim-top',
-      type: 'pipe',
-      data: { innerDiameter: 22, length: 1 },
-    });
-
-    // Edge: buffer prim-bot → generator cold-in
-    newEdges.push({
-      id: `pipe-gen-bot-${++idBase}`,
-      source: bufId,
-      sourceHandle: 'prim-bot',
-      target: genId,
-      targetHandle: 'cold-in',
-      type: 'pipe',
-      data: { innerDiameter: 22, length: 1 },
-    });
-
-    // Re-target edges that were connected to the old buffer-source node
-    for (const e of newEdges) {
-      if (e.source === legacy.id) {
-        (e as any).source = bufId;
-        (e as any).sourceHandle = 'sec-top';
-      }
-      if (e.target === legacy.id) {
-        (e as any).target = bufId;
-        (e as any).targetHandle = 'sec-bot';
-      }
-    }
-  }
-
-  return { nodes: newNodes, edges: newEdges };
-}
 
 /**
  * Encodes the complete application state to a Base64 URL-safe string.

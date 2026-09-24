@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import type { HydraulicResult } from '../engine/hydraulics';
-import type { HydraNode, RadiatorData, SourceData, BufferData, BufferSourceData, TeeData, GlobalParams } from '../types';
+import type { HydraNode, RadiatorData, SourceData, BufferData, TeeData, GlobalParams } from '../types';
 import { paToMbar, formatPressure } from '../utils/units';
 import { radiatorEquilibriumTemp, radiatorValveKv } from '../engine/hydraulics';
 
@@ -18,7 +18,6 @@ export const HydraulicsReport = memo(function HydraulicsReport({
   const supplyTemp =
     hydraulicResult.supplyTempUsed
     ?? (nodes.find(n => n.type === 'buffer')?.data as BufferData | undefined)?.bufferInitTemp
-    ?? (nodes.find(n => n.type === 'buffer-source')?.data as BufferSourceData | undefined)?.bufferInitTemp
     ?? (nodes.find(n => n.type === 'source')?.data as SourceData | undefined)?.supplyTemp
     ?? globalParams.designSupplyTemp ?? 70;
 

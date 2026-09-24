@@ -26,6 +26,18 @@ Betroffene Dateien:
 | `src/engine/valveDesign.ts` | Zielauslegung (`designValvePresets()`) |
 | `src/engine/simulation.ts` | Ventilöffnung je Zeitschritt aus der Kennlinie |
 
+## Datenbank
+
+| Typ | Voreinstellstufen | kV-Reihen | voll offen | Besonderheit |
+|---|---|---|---|---|
+| **AV9** | 1 … 9 | 1 K, 2 K | ≥ 4 K, Stufe 9: 1,200 m³/h | voll-offen-Reihe abgeleitet (siehe unten) |
+| **Oventrop A** | – (eine Stufe) | 1 K, 1,5 K, 2 K | ≥ 4 K: 1,350 m³/h | **keine** Voreinstellung |
+| **Danfoss RA-N** | 1 … 8 | 1 K, 2 K | ≥ 4 K, Stufe 8: 0,900 m³/h | voll-offen-Reihe abgeleitet |
+| **Danfoss RA-DV** | 1 … 8 | 1 K, 2 K (Kopie der RA-N-Reihen) | ≥ 4 K, Stufe 8: 0,900 m³/h | **Differenzdruckregler 100 mbar + kV 1,3 vor dem Regler** |
+
+Die Kennlinien des RA-DV sind **kopiert**, nicht auf den RA-N referenziert –
+beide Typen lassen sich dadurch unabhängig voneinander ändern.
+
 ## Datenbank: AV9
 
 Voreinstellstufen 1 … 9. kV-Werte [m³/h] aus der Herstellerangabe:
@@ -38,6 +50,146 @@ Voreinstellstufen 1 … 9. kV-Werte [m³/h] aus der Herstellerangabe:
 
 Die voll-offene Zeile ist nur für Voreinstellung 9 bekannt (1,2 m³/h); alle
 anderen Werte sind abgeleitet (siehe unten).
+
+## Datenbank: Oventrop A
+
+| Regelabweichung | 1 K | 1,5 K | 2 K | ≥ 4 K (voll offen) |
+|---|---|---|---|---|
+| **kV** | 0,50 | 0,73 | 0,95 | 1,35 |
+
+Das Ventil hat **keine** Voreinstellung: Der Einsatz hat genau eine Stufe
+(`presetCount: 1`), die Auswahl der Voreinstellung ist damit wirkungslos und
+liefert immer Stufe 1. Zwischen den Stützstellen wird wie bei allen Typen
+linear interpoliert (z. B. 3 K ⇒ 1,15 m³/h).
+
+## Datenbank: Danfoss RA-N und RA-DV
+
+Voreinstellstufen 1 … 8. kV-Werte [m³/h] aus der Herstellerangabe:
+
+| Voreinstellung | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| **kV bei 1 K** Regelabweichung | 0,04 | 0,09 | 0,15 | 0,22 | 0,28 | 0,33 | 0,36 | 0,43 |
+| **kV bei 2 K** Regelabweichung | 0,04 | 0,09 | 0,16 | 0,25 | 0,36 | 0,43 | 0,52 | 0,73 |
+| **kV voll offen** (≥ 4 K) | 0,040 | 0,084 | 0,146 | 0,218 | 0,302 | 0,383 | 0,510 | **0,900** |
+
+Die voll-offene Zeile ist nach demselben Reihenwiderstandsmodell wie beim AV9
+abgeleitet (Anker: Voreinstellung 8, 0,900 m³/h).
+
+## Dynamische Ventile (Differenzdruckregler)
+
+Der **RA-DV** ist die Kombination aus einem Differenzdruckregler (auf
+**100 mbar = 10 000 Pa** eingestellt) und einem RA-N. Zusätzlich ist ein
+kV-Wert von **1,3** angegeben, der **vor dem Regler** liegt.
+
+### Was bedeutet der kV-Wert vor dem Regler?
+
+Er beschreibt **nicht** eine zusätzliche Drossel im Wasserweg, sondern den
+**volumenstromabhängigen Druckverlust des Reglers selbst** (über den
+Ausgangsdruck hinaus): Der Regler braucht auf seiner Vorderseite umso mehr
+Druck, je mehr Wasser er durchlassen soll –
+
+$$\Delta p_{vor}(\dot V) = \Big(\frac{\dot V}{k_{V,vor}}\Big)^2 \cdot 1\,\text{bar}$$
+
+Damit braucht das Ventil einen Mindest-**Vordruck**, der mit dem Volumenstrom
+quadratisch wächst:
+
+$$\Delta p_{nötig} = \Delta p_{reg} + \Delta p_{vor}(\dot V)$$
+
+*(API: `valveUpstreamLossPa()`, `valveRequiredUpstreamPressurePa()`; im Panel
+steht der Bedarf als mbar neben dem verfügbaren Druck.)*
+
+Der Fließweg ist dabei: **[Element kV 1,3] → [Regler] → [Ventileinsatz]**, und
+der Regler hält seine 100 mbar **über dem Einsatz** – nicht über dem ganzen
+Ventil.
+
+### Durchfluss
+
+Der Regler lässt höchstens
+
+$$\dot V_{reg} = k_{V,Einsatz}(\text{Stufe}, \Delta T) \cdot \sqrt{\Delta p_{reg} / 1\,\text{bar}}
+= k_{V,Einsatz} \cdot 0{,}3162 \qquad (\Delta p_{reg} = 100\ \text{mbar})$$
+
+durch – unabhängig vom Druck im Netz. Der tatsächliche Durchfluss ist der
+kleinere von zwei Werten:
+
+$$\dot V = \min\Big( k_{V,eff} \cdot \sqrt{\Delta p_{verfügbar}/1\,\text{bar}},\ \dot V_{reg} \Big)$$
+
+mit $k_{V,eff}$ = Reihenschaltung aus Ventileinsatz und dem 1,3-Element
+($1/k_V^2$ addiert sich).
+
+### Beide Schreibweisen sind identisch
+
+Die Begrenzung ist gleichbedeutend mit der Vordruck-Anforderung: Verlangt der
+Regler $\Delta p_{nötig} = \Delta p_{reg} + \Delta p_{vor}(\dot V)$, so erhält
+man mit $\Delta p_{verfügbar} = \Delta p_{nötig}$ genau
+
+$$k_{V,Einsatz} \cdot \sqrt{\frac{\Delta p_{verfügbar} - \Delta p_{vor}}{1\,\text{bar}}}
+= k_{V,Einsatz} \cdot \sqrt{\frac{\Delta p_{reg}}{1\,\text{bar}}} = \dot V_{reg}$$
+
+und die Reihenschaltung liefert dabei denselben Wert:
+
+$$\frac{1}{k_{V,eff}^2} = \frac{1}{k_{V,Einsatz}^2} + \frac{1}{k_{V,vor}^2}
+\;\Longrightarrow\;
+k_{V,eff}\sqrt{\frac{\Delta p_{nötig}}{1\,\text{bar}}} = \dot V_{reg}$$
+
+**Beispiel** (Stufe 8, 2 K, $k_{V,Einsatz} = 0{,}73$, $k_{V,vor} = 1{,}3$):
+$\dot V_{reg} = 0{,}231$ m³/h;
+
+| verfügbarer Druck | Durchfluss | Regler |
+|---|---|---|
+| 200 mbar | 0,231 m³/h | hält 100 mbar, baut 68 mbar ab |
+| **132 mbar** | 0,231 m³/h | Grenze: 100 mbar + 32 mbar Verlust vor dem Regler |
+| 100 mbar | 0,201 m³/h | offen – der Regler bekommt seine 100 mbar nicht mehr zusammen |
+| 20 mbar | 0,090 m³/h | offen, reine Reihenschaltung |
+
+Netze, die knapp ausgelegt sind, „schalten" das Ventil damit praktisch ab – der
+Vordruck-Bedarf ist deshalb im Panel sichtbar.
+
+**Umsetzung im Solver** (`src/engine/hydraulics.ts`):
+
+1. Der Ventilwiderstand im Baum ist der der **Reihenschaltung**
+   (`valveKvsAt()` liefert den wirksamen kV-Wert, also Einsatz + Element vor
+   dem Regler; bei voll geöffnetem Ventil analog `valveFullOpenKvs()`). Genau
+   dieser Widerstand gilt, wenn der Regler nicht regeln kann.
+2. In `distributeNode()` wird der Volumenstrom zusätzlich **hart auf
+   $\dot V_{reg}$ begrenzt**. Damit ist die Massenbilanz immer erfüllt – auch
+   wenn die Druckverteilung noch nicht angepasst ist.
+3. Die abgeschnittene Menge würde aber weiterhin den Druckverlust ihres
+   *freien* Volumenstroms „erwarten“. Deshalb wiederholt `solveHydraulics()` die
+   Lösung (max. 12 Durchgänge) und ersetzt jeden greifenden Reglerzweig durch
+   einen Widerstand $R = \Delta p_{verfügbar} / \dot V_{reg}^2$. Das entspricht
+   einem Netz, in dem der Zweig genau die Reglermenge zieht und der
+   überschüssige Druck **im Regler** abgebaut wird. Abbruch, sobald sich die
+   Widerstände relativ um weniger als $10^{-9}$ ändern.
+
+Nur wenn das Netz überhaupt ein Ventil mit `regulatedDpPa` enthält, wird
+iteriert – alle anderen Netze (und damit alle bisherigen Ergebnisse,
+Regressions-Orakel) werden unverändert in **einem** Durchgang gelöst.
+
+**Auslegung.** Bei einem geregelten Ventil ist nicht der kV-Wert des Einsatzes
+maßgebend, sondern der **freigegebene Volumenstrom**: Der Einsatz sieht immer
+nur den Regeldruck. `designValvePreset()` vergleicht deshalb in
+Volumenströmen (`valveDesignFlowM3h()`, Parameter `availablePressurePa`) und
+wählt die kleinste Stufe mit $\dot V_{reg} \ge \dot V_{req}$ – bei zu kleinem
+Vordruck fällt der Vergleich automatisch auf die Reihenschaltung zurück. Im
+Beispiel oben (400 l/h = 0,4 kV bei 15 000 Pa verfügbarem Druck) ergibt sich
+Stufe **7** statt Stufe 6 beim RA-N.
+
+**Anzeige:** Im Heizkörper-Panel steht bei geregelten Ventilen zusätzlich
+„Differenzdruckregler 100 mbar: Durchfluss auf max. x,xxx m³/h begrenzt
+(druckunabhängig)“ sowie der **Vordruck-Bedarf** bei diesem Volumenstrom
+(„100 mbar Regeldruck + y mbar Verlust vor dem Regler“) mit Vergleich zum
+tatsächlich verfügbaren Druck (✓ bzw. „reicht nicht, der Regler kann nicht
+regeln“). In der Voreinstellungsliste erscheint hinter jeder Stufe der
+freigegebene Volumenstrom.
+
+**Rechenzeit:** Netze mit geregelten Ventilen brauchen wegen der Iteration
+mehrere Lösungsdurchgänge je Zeitschritt (Abbruch, sobald sich die Widerstände
+nicht mehr ändern; Obergrenze 12). Für die Auslegung (`designValvePresets()`
+iteriert zusätzlich über die Voreinstellungen) und für Simulationen mit solchen
+Netzen ist das spürbar, aber unkritisch: eine 6-h-Simulation mit geregeltem
+Ventil läuft in derselben Größenordnung wie ohne (Test in
+`valveTypes.test.ts`).
 
 ## Ableitung der unbekannten voll-offen-Werte
 
@@ -74,12 +226,18 @@ voll-offen-Wert bekannt, dient die Bezugsreihe selbst als Obergrenze.
 ## Interpolation zwischen den Regelabweichungen
 
 Stützstellen je Voreinstellung: 0 K → 0 (Ventil geschlossen), die tabellierten
-Reihen (hier 1 K, 2 K) und „voll offen“ bei ≈ 4 K. Dazwischen wird **linear im
-kV-Wert** interpoliert, oberhalb 4 K bleibt der Wert konstant, bei $\Delta T \le 0$
-ist das Ventil geschlossen (kV = 0). Damit sind auch andere Regelabweichungen
-(z. B. 1,5 K oder 2,5 K) rechenbar. Eine Interpolation im Widerstandsraum wurde
-verworfen: die Herstellerdaten folgen über den Bereich 1–4 K besser
-$k_V \propto \Delta T^{0{,}9}$, was der linearen kV-Interpolation entspricht.
+Reihen (z. B. 1 K, 2 K – beim Oventrop A zusätzlich 1,5 K) und „voll offen“ bei
+≈ 4 K. Dazwischen wird **linear im kV-Wert** interpoliert, oberhalb 4 K bleibt
+der Wert konstant, bei $\Delta T \le 0$ ist das Ventil geschlossen (kV = 0).
+Damit sind auch andere Regelabweichungen (z. B. 1,5 K oder 2,5 K) rechenbar.
+Eine Interpolation im Widerstandsraum wurde verworfen: die Herstellerdaten
+folgen über den Bereich 1–4 K besser $k_V \propto \Delta T^{0{,}9}$, was der
+linearen kV-Interpolation entspricht.
+
+`valveKvsAt()` liefert den **wirksamen** kV-Wert des Ventils, also einschließlich
+der in Reihe liegenden Elemente (`seriesKvs`, z. B. 1,3 beim RA-DV). Nur bei
+Typen ohne `seriesKvs` ist das der kV-Wert des Einsatzes selbst – die
+Reglergrenze hängt dagegen immer am Einsatz (`valveRegulatedFlowM3h()`).
 
 ## Zeitverhalten (Stellgliedträgheit)
 
@@ -123,7 +281,8 @@ Ventileinsatz und Voreinstellung aus:
    max. Δp der Heizfläche (untere Grenze), max. Volumenstrom und min. Spreizung (obere Grenze)
 5. **Voreinstellung**: kleinste Stufe, deren kV-Wert bei der
    Auslegungs-Regeldifferenz $k_{V,req}$ erreicht (reicht keine Stufe, wird die
-   größte gewählt)
+   größte gewählt). Bei Ventilen mit **Differenzdruckregler** wird stattdessen
+   der freigegebene Volumenstrom verglichen (siehe oben).
 
 Die **Auslegungs-Regeldifferenz** ist frei wählbar (`kvsDesignDeviationK`,
 Standard 2 K, Werkzeugkasten → „Ventilauslegung“). Sie entspricht der bleibenden
@@ -153,11 +312,15 @@ Heizkörper-Panel einzeln wählen.
 
 **Heizkörper-Panel → Abschnitt „Thermostatventil“**
 
-- **Ventileinsatz**: `— Altdaten (konstanter kV) —` oder ein Typ aus der Datenbank (AV9)
-- **Voreinstellung**: 1 … 9 mit dem jeweiligen kV-Wert bei der Auslegungs-Regeldifferenz
-- Kennlinienwerte (1 K / 2 K / voll offen), aktueller Betriebspunkt
-  (ΔT → kV, Öffnung in %) und das **kV-ΔT-Diagramm** mit Markierung der
-  Auslegungs-Regeldifferenz und des aktuellen Betriebspunkts
+- **Ventileinsatz**: `— Altdaten (konstanter kV) —` oder ein Typ aus der Datenbank (AV9, Danfoss RA-N, Oventrop A, Danfoss RA-DV)
+- **Voreinstellung**: die Stufen des Einsatzes mit dem jeweiligen kV-Wert bei der
+  Auslegungs-Regeldifferenz (bei geregelten Ventilen zusätzlich der freigegebene
+  Volumenstrom); der Oventrop A hat nur die Stufe 1
+- Kennlinienwerte (1 K / 2 K / voll offen, ggf. weitere Stützstellen), aktueller
+  Betriebspunkt (ΔT → kV, Öffnung in %) und das **kV-ΔT-Diagramm** mit Markierung
+  der Auslegungs-Regeldifferenz und des aktuellen Betriebspunkts; bei geregelten
+  Ventilen zusätzlich Durchflussgrenze, Vordruck-Bedarf und der Vergleich mit dem
+  verfügbaren Druck
 
 **Werkzeugkasten → Abschnitt „Ventilauslegung“**
 
@@ -185,3 +348,4 @@ Beispiel gespeicherten Voreinstellungen dem Auslegungsergebnis entsprechen.
 |---|---|
 | `src/__tests__/valveInserts.test.ts` | Datenbank, Tabellenwerte, Interpolation, abgeleitete voll-offen-Reihe, Modell-Gegenprobe, Auswahl der Stufe; Hydraulik (kV-Kennlinie ⇒ Volumenstrom) und Simulation (bleibende Regelabweichung, Schließen oberhalb des Sollwerts) |
 | `src/__tests__/valveDesign.test.ts` | Zielauslegung: kleinste ausreichende Stufe, Abhängigkeit von der Auslegungs-Regeldifferenz, Fixpunkt-Stabilität, Hydraulikfehler, Zusammenspiel mit der Simulation (beide Räume nahe der Zieltemperatur) |
+| `src/__tests__/valveTypes.test.ts` | Oventrop A (eine Stufe), RA-N (Tabellenwerte, abgeleitete voll-offen-Reihe), RA-DV (Kopie der Kurven, kV 1,3 vor dem Regler, Vordruck-Bedarf, Reglergrenze, Auslegung) sowie die Engine: Begrenzung des Durchflusses, Druckunabhängigkeit, Massenbilanz und Druckverschiebung zum Nachbarzweig, Gleichgewichtstemperatur und eine Simulation mit geregeltem Ventil |

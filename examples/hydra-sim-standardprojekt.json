@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "name": "Standardprojekt",
+  "nodes": [
+    {
+      "id": "source-0",
+      "type": "source",
+      "position": {
+        "x": -220,
+        "y": 30
+      },
+      "data": {
+        "label": "Wärmequelle",
+        "supplyTemp": 50
+      },
+      "measured": {
+        "width": 148,
+        "height": 115
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "pump-0",
+      "type": "pump",
+      "position": {
+        "x": 10,
+        "y": 20
+      },
+      "data": {
+        "label": "Pumpe",
+        "mode": "constant-pressure",
+        "constantPressure": 10000,
+        "constantFlow": 0.5,
+        "maxHead": 6,
+        "maxPower": 40,
+        "applyCurveLimit": false
+      },
+      "measured": {
+        "width": 148,
+        "height": 131
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "tee-0",
+      "type": "tee",
+      "position": {
+        "x": 380,
+        "y": -20
+      },
+      "data": {
+        "label": "Verteiler"
+      },
+      "measured": {
+        "width": 74,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-0",
+      "type": "radiator",
+      "position": {
+        "x": 610,
+        "y": -140
+      },
+      "data": {
+        "label": "Wohnzimmer (groß)",
+        "description": "Große Heizfläche mit hohem Bedarf: Ventil weiter voreingestellt (AV9/6), damit der Auslegungsvolumenstrom durchkommt.",
+        "nominalPower": 3000,
+        "kVs": 0.4,
+        "valveType": "AV9",
+        "valvePreset": 7,
+        "exponent": 1.3,
+        "targetTemp": 22,
+        "proportionalBand": 2,
+        "roomStartTemp": 20,
+        "roomHeatCapacity": 300,
+        "roomHeatLoss": 35,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 206
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1",
+      "type": "radiator",
+      "position": {
+        "x": 610,
+        "y": 180
+      },
+      "data": {
+        "label": "Kinderzimmer (klein)",
+        "description": "Kleinere Heizfläche mit geringerem Bedarf: Ventil enger voreingestellt (AV9/4) – so erreichen beide Räume dieselbe Temperatur.",
+        "nominalPower": 2000,
+        "kVs": 0.4,
+        "valveType": "AV9",
+        "valvePreset": 3,
+        "exponent": 1.3,
+        "targetTemp": 22,
+        "proportionalBand": 2,
+        "roomStartTemp": 20,
+        "roomHeatCapacity": 200,
+        "roomHeatLoss": 20,
+        "externalHeatSourceIds": []
+      },
+      "measured": {
+        "width": 164,
+        "height": 206
+      },
+      "selected": false,
+      "dragging": false
+    },
+    {
+      "id": "radiator-1790277023796",
+      "type": "radiator",
+      "position": {
+        "x": 440,
+        "y": 490
+      },
+      "data": {
+        "label": "Arbeitszimmer",
+        "nominalPower": 1500,
+        "kVs": 0.4,
+        "targetTemp": 21.5,
+        "proportionalBand": 2,
+        "roomStartTemp": 20,
+        "roomHeatCapacity": 65,
+        "roomHeatLoss": 20,
+        "externalHeatSourceIds": [],
+        "valveType": "AV9",
+        "valvePreset": 5
+      },
+      "measured": {
+        "width": 164,
+        "height": 206
+      },
+      "selected": true
+    },
+    {
+      "id": "tee-1790277023799",
+      "type": "tee",
+      "position": {
+        "x": 250,
+        "y": 110
+      },
+      "data": {
+        "label": "Junction"
+      },
+      "measured": {
+        "width": 71,
+        "height": 56
+      },
+      "selected": false,
+      "dragging": false
+    }
+  ],
+  "edges": [
+    {
+      "id": "pipe-0",
+      "source": "source-0",
+      "target": "pump-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 2
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-2",
+      "source": "tee-0",
+      "target": "radiator-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 8,
+        "labelOffsetX": 0,
+        "labelOffsetY": -0.852615073047118
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-3",
+      "source": "tee-0",
+      "target": "radiator-1",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 1,
+        "labelOffsetX": -0.852615073047118,
+        "labelOffsetY": 0
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790278182958",
+      "source": "pump-0",
+      "target": "tee-1790277023799",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 5,
+        "labelOffsetX": 21.31537682617795,
+        "labelOffsetY": -46.041213944544374
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790278184867",
+      "source": "tee-1790277023799",
+      "target": "tee-0",
+      "sourceHandle": "out",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 5,
+        "labelOffsetX": 0,
+        "labelOffsetY": 0
+      },
+      "selected": false
+    },
+    {
+      "id": "pipe-1790278188212",
+      "source": "tee-1790277023799",
+      "target": "radiator-1790277023796",
+      "sourceHandle": "a",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 13,
+        "length": 5
+      },
+      "selected": false
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -12,
+    "simDuration": 43200,
+    "timeStep": 60,
+    "valveActuatorTime": 600,
+    "designSupplyTemp": 50,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.8,
+    "kvsMinSpread": 3,
+    "externalHeatSources": [],
+    "kvsSnapshots": [
+      {
+        "id": "kvs-basis",
+        "name": "Basis (geladen)",
+        "settings": {
+          "radiator-0": {
+            "kVs": 0.4,
+            "targetTemp": 20,
+            "valveType": "AV9",
+            "valvePreset": 6
+          },
+          "radiator-1": {
+            "kVs": 0.4,
+            "targetTemp": 20,
+            "valveType": "AV9",
+            "valvePreset": 4
+          }
+        }
+      }
+    ],
+    "kvsDesignDeviationK": 2
+  }
+}

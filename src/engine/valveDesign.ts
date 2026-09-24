@@ -18,12 +18,12 @@
  *  5. Auswahl der kleinsten Voreinstellung, deren kV-Wert den Bedarf deckt.
  */
 
-import type { HydraNode, PipeEdgeData, GlobalParams, RadiatorData, SourceData, BufferData, BufferSourceData } from '../types';
+import type { HydraNode, PipeEdgeData, GlobalParams, RadiatorData, SourceData, BufferData } from '../types';
 import { solveHydraulics } from './hydraulics';
 import { computeRadiatorHeat, designHeatLoadW } from './thermodynamics';
 import {
   DEFAULT_DESIGN_DEVIATION_K, DEFAULT_VALVE_INSERT_ID,
-  designValvePreset, getValveInsert, valveKvsAt, type ValveInsert,
+  designValvePreset, getValveInsert, valveKvsAt, valveRegulatedFlowM3h, type ValveInsert,
 } from '../utils/valveInserts';
 
 export interface ValveDesignResult {
@@ -42,14 +42,14 @@ export interface ValveDesignResult {
   presetKv: number;
   /** Auslegungsvolumenstrom [m³/h]. */
   designFlowM3h: number;
+  /** Volumenstrom-Begrenzung durch einen Differenzdruckregler [m³/h] (falls vorhanden). */
+  regulatedFlowM3h?: number;
 }
 
 /** Vorlauftemperatur des statischen Abgleichs (Puffer → Quelle → Designwert). */
 export function resolveSupplyTemp(nodes: HydraNode[], globalParams: GlobalParams): number {
-  const legacyBuf = nodes.find(n => n.type === 'buffer-source');
   const buffer = nodes.find(n => n.type === 'buffer');
   const source = nodes.find(n => n.type === 'source');
-  if (legacyBuf) return (legacyBuf.data as BufferSourceData).bufferInitTemp;
   if (buffer) return (buffer.data as BufferData).bufferInitTemp;
   return (source?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70;
 }
@@ -132,7 +132,9 @@ export function designValvePresets(
     const kVs_max = Math.min(kVs_maxFlow, kVs_maxSpread);
     kVs = Math.max(kVs_min, Math.min(kVs, kVs_max));
 
-    const valvePreset = designValvePreset(insert, kVs, designDeviationK);
+    // Bei Ventilen mit Differenzdruckregler ist der freigegebene Volumenstrom
+    // maßgebend – die Auswahl berücksichtigt deshalb den verfügbaren Druck.
+    const valvePreset = designValvePreset(insert, kVs, designDeviationK, dpAvail);
     return {
       nodeId: node.id,
       valveType: insert.id,
@@ -142,6 +144,7 @@ export function designValvePresets(
       requiredKv: kVs,
       presetKv: valveKvsAt(insert, valvePreset, designDeviationK),
       designFlowM3h: flow_req,
+      regulatedFlowM3h: valveRegulatedFlowM3h(insert, valvePreset, designDeviationK),
     };
   };
 

@@ -93,23 +93,6 @@ export type PipeData = Record<string, unknown> & {
 /** Fluid rail of a pipe edge. `both` = VL and RL drawn as one line (legacy). */
 export type PipeRail = 'vl' | 'rl' | 'both';
 
-/** Legacy: Parallel buffer storage + heat generator combined (kept for migration) */
-export type BufferSourceData = Record<string, unknown> & {
-  label: string;
-  description?: string;
-  generatorMode: 'constant' | 'on-off';
-  generatorPower: number;
-  generatorMinPower: number;
-  generatorOnTemp: number;
-  generatorOffTemp: number;
-  primaryFlow: number;
-  bufferVolume: number;
-  bufferLayers: number;
-  bufferInitTemp: number;
-  bufferHeatLoss: number;
-  turbulenceFactor: number;
-};
-
 // ── Phase 13: New types ──────────────────────────────────────────────────────
 
 /** Lockout period for heat generator (no power output during this time) */
@@ -219,17 +202,15 @@ export type SourceNodeT       = Node<SourceData,        'source'>;
 export type PumpNodeT         = Node<PumpData,           'pump'>;
 export type TeeNodeT          = Node<TeeData,            'tee'>;
 export type RadiatorNodeT     = Node<RadiatorData,       'radiator'>;
-export type BufferSourceNodeT = Node<BufferSourceData,   'buffer-source'>; // legacy
 export type HeatGeneratorNodeT = Node<HeatGeneratorData, 'heat-generator'>;
 export type BufferNodeT        = Node<BufferData,        'buffer'>;
 export type FlowBypassNodeT    = Node<FlowBypassData,    'flow-bypass'>;
 
 export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT
-                      | BufferSourceNodeT
                       | HeatGeneratorNodeT | BufferNodeT | FlowBypassNodeT;
 export type PipeEdgeData = Edge<PipeData>;
 
-export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator' | 'buffer-source'
+export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator'
                            | 'heat-generator' | 'buffer' | 'flow-bypass';
 
 /**
@@ -329,24 +310,6 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           roomHeatCapacity: 50,
           roomHeatLoss: 50,
           externalHeatSourceIds: [],
-        },
-      };
-    case 'buffer-source':
-      return {
-        id, type: 'buffer-source' as const, position,
-        data: {
-          label: 'Pufferspeicher (Legacy)',
-          generatorMode: 'on-off',
-          generatorPower: 8000,
-          generatorMinPower: 2000,
-          generatorOnTemp: 55,
-          generatorOffTemp: 65,
-          primaryFlow: 0.6,
-          bufferVolume: 300,
-          bufferLayers: 10,
-          bufferInitTemp: 40,
-          bufferHeatLoss: 5,
-          turbulenceFactor: 0.02,
         },
       };
     case 'heat-generator':

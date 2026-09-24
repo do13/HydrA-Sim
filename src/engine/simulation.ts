@@ -2,14 +2,14 @@ import { solveHydraulics, radiatorValveOpening } from './hydraulics';
 import { computeRadiatorHeat, getExternalHeatPowerAtTime } from './thermodynamics';
 import { discoverTopology } from './topology';
 import {
-  stepBuffer, generatorOutletTemp, generatorOnOffPower,
+  stepBuffer, generatorOutletTemp,
   getGeneratorSensorTemp, computeVariablePower, isLockoutActive,
   computePrimaryFlow, stepBufferSeries, getDefrostState, type DefrostPhase,
   DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN,
 } from './bufferStorage';
 import type {
   HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData,
-  BufferSourceData, HeatGeneratorData, BufferData, FlowBypassData,
+  HeatGeneratorData, BufferData, FlowBypassData,
 } from '../types';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -144,27 +144,25 @@ export function runSimulation(
   if (radiatorNodes.length === 0) return { result: [], truncated: false, error: 'Keine Heizkörper im Netz' };
 
   // ── Node detection ────────────────────────────────────────────────────────
-  const legacyBufNode = nodes.find(n => n.type === 'buffer-source');
   const newBufNode    = nodes.find(n => n.type === 'buffer');
   const genNode       = nodes.find(n => n.type === 'heat-generator');
   const sourceNode    = nodes.find(n => n.type === 'source');
   const bypassNodes   = nodes.filter(n => n.type === 'flow-bypass');
 
-  const legacyBufData = legacyBufNode?.data as BufferSourceData | undefined;
   const newBufData    = newBufNode?.data as BufferData | undefined;
   const genData       = genNode?.data as HeatGeneratorData | undefined;
 
   const isParallelBuf  = !!newBufData && newBufData.topology === 'parallel';
   const isSeriesBuf    = !!newBufData && newBufData.topology === 'series-return';
-  const hasBuffer      = !!legacyBufData || !!newBufData;
+  const hasBuffer      = !!newBufData;
   const fixedSupplyTemp = (sourceNode?.data as SourceData)?.supplyTemp ?? 70;
 
   // ── Buffer state ──────────────────────────────────────────────────────────
-  const bufLayers   = legacyBufData?.bufferLayers ?? newBufData?.bufferLayers ?? 0;
-  const bufInitTemp = legacyBufData?.bufferInitTemp ?? newBufData?.bufferInitTemp ?? 40;
-  const bufVolume   = legacyBufData?.bufferVolume ?? newBufData?.bufferVolume ?? 200;
-  const bufHeatLoss = legacyBufData?.bufferHeatLoss ?? newBufData?.bufferHeatLoss ?? 5;
-  const bufTurb     = legacyBufData?.turbulenceFactor ?? newBufData?.turbulenceFactor ?? 0.02;
+  const bufLayers   = newBufData?.bufferLayers ?? 0;
+  const bufInitTemp = newBufData?.bufferInitTemp ?? 40;
+  const bufVolume   = newBufData?.bufferVolume ?? 200;
+  const bufHeatLoss = newBufData?.bufferHeatLoss ?? 5;
+  const bufTurb     = newBufData?.turbulenceFactor ?? 0.02;
   const bufferTemps: number[] = bufLayers > 0 ? Array(bufLayers).fill(bufInitTemp) : [];
 
   const bufCfg = {
@@ -189,7 +187,7 @@ export function runSimulation(
   let generatorOn      = false;
   let generatorPowerW  = 0;
   let generatorIntegral = 0; // accumulated error integral for PI controller [K·s]
-  let primaryFlowM3h   = genData?.pumpConstantFlow ?? legacyBufData?.primaryFlow ?? 0.6;
+  let primaryFlowM3h   = genData?.pumpConstantFlow ?? 0.6;
   let T_gen_inlet = bufLayers > 0 ? bufferTemps[bufferTemps.length - 1] : fixedSupplyTemp;
   // Bypass control uses heating-circuit-only flow (radiators, no bypass) to avoid self-oscillation
   let lastHeatingFlowM3h = primaryFlowM3h;
@@ -209,7 +207,6 @@ export function runSimulation(
    * Pufferkopf die Vorlauftemperatur.
    */
   const getSupplyTemp = (): number => {
-    if (legacyBufData && bufferTemps.length > 0) return bufferTemps[bufferTemps.length - 1];
     if (isParallelBuf && bufferTemps.length > 0)  return bufferTemps[bufferTemps.length - 1];
     if (genData) {
       // Ein Kreislauf: Erzeuger hebt die Temperatur des ihm zugeführten Wassers
@@ -321,7 +318,7 @@ export function runSimulation(
     if (genData) {
       const minFlowM3h = typeof genData.minFlowM3h === 'number' ? genData.minFlowM3h : 0;
       if (minFlowM3h > 0) {
-        const genFlowNow = (decoupledPrimary || !!legacyBufData)
+        const genFlowNow = decoupledPrimary
           ? (hydraulics.primaryFlowM3h ?? primaryFlowM3h)
           : hydraulics.totalFlowM3h;
         if (genFlowNow < minFlowM3h) {
@@ -355,7 +352,7 @@ export function runSimulation(
       // Erzeuger-Vor- und -Rücklauftemperatur (Primärseite). Bei Pufferbetrieb saugt
       // der Erzeuger den Pufferboden an – der Heizkreisrücklauf wird im Puffer
       // hochgemischt, der Erzeuger-Rücklauf ist also wärmer als der Heizkreisrücklauf.
-      const generatorOnBuffer = decoupledPrimary || !!legacyBufData;
+      const generatorOnBuffer = decoupledPrimary;
       const generatorReturnTemp = generatorOnBuffer
         ? (bufferTemps[0] ?? bufInitTemp)
         : T_gen_inlet;
@@ -367,7 +364,7 @@ export function runSimulation(
         ? getGeneratorSensorTemp(bufferTemps, genData.sensor, hydraulics.nodeReturnTemps, supplyTemp)
         : supplyTemp;
       const lockoutNow = genData ? isLockoutActive(genData.lockoutPeriods, timeSec) : false;
-      const maxPow = genData?.maxPower ?? legacyBufData?.generatorPower ?? 0;
+      const maxPow = genData?.maxPower ?? 0;
       bufferSnap = {
         layerTemps: [...bufferTemps],
         topTemp: bufferTemps[bufferTemps.length - 1] ?? bufInitTemp,
@@ -495,27 +492,11 @@ export function runSimulation(
             genData.pumpMinFlow, genData.pumpMaxFlow, genData.pumpConstantFlow,
             hydraulics.totalFlowM3h
           );
-
-    // 7b. Legacy buffer-source generator control
-    } else if (legacyBufData && bufferTemps.length > 0) {
-      if (legacyBufData.generatorMode === 'on-off') {
-        const r = generatorOnOffPower(bufferTemps[bufferTemps.length - 1], generatorOn, legacyBufData);
-        generatorOn = r.on; generatorPowerW = r.power;
-      } else {
-        generatorOn = true; generatorPowerW = legacyBufData.generatorPower;
-      }
-      primaryFlowM3h = legacyBufData.primaryFlow;
     }
 
     // 8. Buffer thermal update
     let chainRan = false;
-    if (legacyBufData && bufferTemps.length > 0) {
-      const Q_sec = hydraulics.totalFlowM3h / 3600;
-      const Q_prim = primaryFlowM3h / 3600;
-      const T_prim_in = generatorOutletTemp(bufferTemps[0], Q_prim, generatorPowerW);
-      stepBuffer(bufferTemps, Q_prim, Q_sec, T_prim_in, T_circ_return, dt, bufCfg);
-
-    } else if (newBufData && bufferTemps.length > 0) {
+    if (newBufData && bufferTemps.length > 0) {
       if (isParallelBuf && genData) {
         // Generator charges from buffer bottom → buffer top (decoupled circuits)
         const Q_sec  = hydraulics.totalFlowM3h / 3600;

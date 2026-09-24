@@ -1,11 +1,9 @@
 import { Handle, Position, useUpdateNodeInternals } from '@xyflow/react';
 import { useEffect } from 'react';
 import type { NodeProps } from '@xyflow/react';
-import type { BufferSourceNodeT, BufferSourceData, BufferNodeT, BufferData } from '../../types';
-import { useHydraulics } from '../../context/HydraulicsContext';
+import type { BufferNodeT, BufferData } from '../../types';
 import { useTimeline } from '../../context/SimTimelineContext';
 import { useTopology } from '../../context/TopologyContext';
-import { formatPressure } from '../../utils/units';
 
 // ── New buffer node (topology-aware) ─────────────────────────────────────────
 
@@ -200,72 +198,4 @@ export function BufferNode({ data, selected, id }: NodeProps<BufferNodeT>) {
   );
 }
 
-// ── Legacy buffer-source node (kept for backward compatibility) ───────────────
-
-export function BufferSourceNode({ data, selected, id }: NodeProps<BufferSourceNodeT>) {
-  const d = data as BufferSourceData;
-  const hydraulics = useHydraulics();
-  const timeline = useTimeline();
-  const bufSnap = timeline.point?.buffer;
-
-  const supplyPressure = hydraulics?.nodePressures.get(id);
-
-  return (
-    <div
-      className={`rounded-xl border-2 shadow-sm transition-shadow ${
-        selected ? 'border-cyan-600 shadow-md shadow-cyan-100' : 'border-cyan-400'
-      }`}
-      style={{ width: 160, background: 'linear-gradient(to bottom, #fff7ed, #eff6ff)' }}
-    >
-      <div className="bg-cyan-600 text-white text-xs font-bold px-2 py-1 rounded-t-xl text-center tracking-wide truncate">
-        {d.label}
-      </div>
-
-      <div className="px-3 py-1.5">
-        <div className="flex gap-0.5 justify-center mb-1">
-          {[...Array(d.bufferLayers ?? 10)].map((_, i) => {
-            const layerTemps = bufSnap?.layerTemps;
-            let r = 100, g = 150, b = 220;
-            if (layerTemps && layerTemps.length > i) {
-              const tMin = Math.min(...layerTemps);
-              const tMax = Math.max(...layerTemps);
-              const frac = tMax > tMin ? (layerTemps[i] - tMin) / (tMax - tMin) : i / Math.max(1, (d.bufferLayers ?? 10) - 1);
-              r = Math.round(frac * 220 + (1 - frac) * 100);
-              g = Math.round(frac * 100 + (1 - frac) * 150);
-              b = Math.round((1 - frac) * 220 + frac * 80);
-            } else {
-              const frac = i / ((d.bufferLayers ?? 10) - 1);
-              r = Math.round(frac * 220 + (1 - frac) * 100);
-              g = Math.round(frac * 100 + (1 - frac) * 150);
-              b = Math.round((1 - frac) * 220 + frac * 80);
-            }
-            return (
-              <div key={i} className="rounded-sm"
-                style={{ width: 8, height: 28, background: `rgb(${r},${g},${b})` }} />
-            );
-          })}
-        </div>
-        <div className="text-xs text-center text-cyan-800 font-medium">{d.bufferVolume} L</div>
-        <div className="text-xs text-center text-orange-600">
-          {d.generatorPower / 1000} kW
-          <span className="text-gray-400 ml-1">
-            ({d.generatorMode === 'on-off' ? `${d.generatorOnTemp}/${d.generatorOffTemp}°C` : 'konst.'})
-          </span>
-        </div>
-        {supplyPressure !== undefined && (
-          <div className="text-xs text-center text-gray-400 mt-0.5">
-            {formatPressure(supplyPressure)}
-          </div>
-        )}
-      </div>
-
-      <Handle
-        id="out"
-        type="source"
-        position={Position.Right}
-        style={{ background: '#3b82f6', width: 10, height: 10 }}
-      />
-    </div>
-  );
-}
 

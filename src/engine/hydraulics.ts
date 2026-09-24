@@ -4,7 +4,7 @@ import { discoverTopology, type TopologyInfo } from './topology';
 import { computePrimaryFlow } from './bufferStorage';
 import {
   getValveInsert, LEGACY_PROPORTIONAL_BAND_K,
-  valveKvsAt, valveRelativeOpening,
+  valveKvsAt, valveRegulatedFlowM3h, valveRelativeOpening,
 } from '../utils/valveInserts';
 
 // ── Physical constants ────────────────────────────────────────────────────────
@@ -158,6 +158,27 @@ export function radiatorValveOpening(data: RadiatorData, roomTemp: number): numb
 }
 
 /**
+ * Volumenstrom-Begrenzung [m³/h] durch einen Differenzdruckregler (dynamisches
+ * Ventil), `undefined` wenn das Ventil keinen hat.
+ *
+ * Der Regler hält einen festen Differenzdruck über dem **Ventileinsatz**; der
+ * Durchfluss kann damit nicht über $k_{V,Einsatz} \cdot \sqrt{\Delta p_{reg}/1\,\text{bar}}$
+ * steigen – unabhängig davon, wie viel Druck im Netz zur Verfügung steht.
+ *
+ * Damit der Regler das kann, braucht er auf der Vorderseite zusätzlich den
+ * volumenstromabhängigen Druckverlust seines vorgeschalteten Elements
+ * (`upstreamKvs`, siehe `valveRequiredUpstreamPressurePa`) – deshalb ist der
+ * Durchfluss nur bei ausreichendem Vordruck wirklich begrenzt; sonst gilt die
+ * Reihenschaltung aus Einsatz und vorgeschaltetem Element.
+ */
+export function radiatorRegulatedFlow(data: RadiatorData, roomTemp: number): number | undefined {
+  if (data.disabled) return 0;
+  const insert = getValveInsert(data.valveType);
+  if (!insert || !insert.regulatedDpPa) return undefined;
+  return valveRegulatedFlowM3h(insert, data.valvePreset ?? insert.presetCount, valveDeviation(data, roomTemp));
+}
+
+/**
  * Volumenstrom [m³/h], den der Heizkörper bei gegebener Raumtemperatur führt.
  *
  * Der verfügbare Differenzdruck wird dabei als konstant angenommen: die
@@ -165,6 +186,10 @@ export function radiatorValveOpening(data: RadiatorData, roomTemp: number): numb
  * entspricht der Solver-Beziehung $Q = k_V \\cdot \\sqrt{\\Delta p / 1\\,\\text{bar}}$
  * im aktuellen Betriebspunkt und gilt damit auch, wenn das Ventil gerade
  * geschlossen ist (statisch 0 W) – dann interessiert der Fall „Raum kälter".
+ *
+ * Ein Differenzdruckregler begrenzt den Volumenstrom zusätzlich (siehe
+ * {@link radiatorRegulatedFlow}); die Begrenzung gilt auch für die
+ * Gleichgewichtstemperatur.
  */
 export function radiatorFlowAtRoomTemp(
   data: RadiatorData,
@@ -172,7 +197,9 @@ export function radiatorFlowAtRoomTemp(
   roomTemp: number,
 ): number {
   const kV = radiatorValveKv(data, roomTemp);
-  return kV * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
+  const flowM3h = kV * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
+  const capM3h = radiatorRegulatedFlow(data, roomTemp);
+  return capM3h === undefined ? flowM3h : Math.min(flowM3h, capM3h);
 }
 
 /** Wärmeleistung [W] des Heizkörpers bei gegebener Raumtemperatur (inkl. Ventilstellung). */
@@ -224,7 +251,13 @@ export function thermostatPos(data: RadiatorData, roomTemp: number): number {
 
 // ── Tree model ────────────────────────────────────────────────────────────────
 
-interface LeafNode { kind: 'leaf'; nodeId: string; R_valve: number; }
+interface LeafNode {
+  kind: 'leaf';
+  nodeId: string;
+  R_valve: number;
+  /** Volumenstrom-Begrenzung durch einen Differenzdruckregler [m³/h]. */
+  regulatedFlowM3h?: number;
+}
 interface JunctionNode {
   kind: 'junction';
   nodeId: string;
@@ -268,6 +301,12 @@ interface TreeCtx {
    * Fehlt der Wert, gilt die tatsächliche Raumtemperatur.
    */
   thermostatTemps?: Map<string, number>;
+  /**
+   * Erzwungene Ventilwiderstände je Heizkörper [Pa/(m³/s)²]. Die
+   * Massenbilanz-Iteration setzt sie, solange ein Differenzdruckregler den
+   * Volumenstrom begrenzt (siehe `solveHydraulics`).
+   */
+  valveROverrides?: ReadonlyMap<string, number>;
 }
 
 function buildSubtree(
@@ -284,16 +323,28 @@ function buildSubtree(
 
   if (node.type === 'radiator') {
     const d = node.data as RadiatorData;
-    if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 };
     const roomTemp = temps.get(nodeId) ?? d.roomStartTemp;
-    // Mit Ventileinsatz bestimmt die Kennlinie den kV-Wert – ausgewertet an der
-    // vom Fühlkörper wahrgenommenen Temperatur (Trägheit), nicht am Ist-Wert.
-    // Eine von außen vorgegebene Ventilstellung gilt nur für Altdaten und Bypass.
+    if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 };
+
     const insert = getValveInsert(d.valveType);
     if (insert) {
-      const sensedTemp = ctx.thermostatTemps?.get(nodeId) ?? roomTemp;
-      return { kind: 'leaf', nodeId, R_valve: valveKvR(radiatorValveKv(d, sensedTemp)) };
+      // Mit Ventileinsatz bestimmt die Kennlinie den kV-Wert – ausgewertet an der
+      // vom Fühlkörper wahrgenommenen Temperatur (Trägheit), nicht am Ist-Wert.
+      // Bei dynamischen Ventilen steckt darin der Verlust des Elements vor dem
+      // Regler: Er greift genau dann, wenn der Regler nicht regeln kann.
+      const sensed = ctx.thermostatTemps?.get(nodeId) ?? roomTemp;
+      // Eine von der Massenbilanz-Iteration erzwungene Ventildrosselung
+      // (Differenzdruckregler am Anschlag) hat Vorrang vor der Kennlinie.
+      const override = ctx.valveROverrides?.get(nodeId);
+      return {
+        kind: 'leaf',
+        nodeId,
+        R_valve: override ?? valveKvR(radiatorValveKv(d, sensed)),
+        regulatedFlowM3h: radiatorRegulatedFlow(d, sensed),
+      };
     }
+
+    // Eine von außen vorgegebene Ventilstellung gilt nur für Altdaten und Bypass.
     const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
     return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
   }
@@ -473,7 +524,13 @@ function distributeNode(
   accCap: number
 ): void {
   if (node.kind === 'leaf') {
-    const Q = Math.sqrt(Math.max(0, availDp / node.R_valve));
+    let Q = Math.sqrt(Math.max(0, availDp / node.R_valve));
+    // Differenzdruckregler: der Durchfluss kann nicht über die Reglergrenze
+    // steigen, auch wenn mehr Druck zur Verfügung steht. Der „überschüssige"
+    // Druck wird vom Regler abgebaut.
+    if (node.regulatedFlowM3h !== undefined && Q * 3600 > node.regulatedFlowM3h) {
+      Q = node.regulatedFlowM3h / 3600;
+    }
     const flowM3h = Q * 3600;
     let returnTemp: number | undefined;
     let heatW: number | undefined;
@@ -516,6 +573,89 @@ function distributeNode(
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+/** Obergrenze der Fixpunkt-Iteration für Differenzdruckregler (dynamische Ventile). */
+const MAX_REGULATED_ITERATIONS = 12;
+/** Relative Toleranz, ab der die erzwungenen Ventilwiderstände als stabil gelten. */
+const REGULATED_R_TOL = 1e-9;
+/** Keine erzwungenen Ventilwiderstände (Standardfall ohne Differenzdruckregler). */
+const EMPTY_OVERRIDES: ReadonlyMap<string, number> = new Map();
+
+/**
+ * Heizkörper mit Differenzdruckregler (dynamisches Ventil) → Daten des Heizkörpers.
+ * Nur dann ist die Fixpunkt-Iteration nötig; alle anderen Netze werden wie bisher
+ * in einem Durchgang gelöst.
+ */
+function regulatedRadiators(nodes: HydraNode[]): Map<string, RadiatorData> {
+  const map = new Map<string, RadiatorData>();
+  for (const n of nodes) {
+    if (n.type !== 'radiator') continue;
+    const d = n.data as RadiatorData;
+    if (d.disabled) continue;
+    if (getValveInsert(d.valveType)?.regulatedDpPa) map.set(n.id, d);
+  }
+  return map;
+}
+
+/**
+ * Erzwungene Ventilwiderstände aus einem gelösten Zustand bestimmen.
+ *
+ * Ein Differenzdruckregler lässt höchstens `Q_reg = k_V · √(Δp_reg/1 bar)`
+ * durch. Im Solver wird dieser Volumenstrom hart begrenzt (Massenbilanz bleibt
+ * damit immer erfüllt); der abgeschnittene Zweig zieht aber weiterhin den
+ * Druck, der zu seinem **freien** Volumenstrom gehören würde. Das widerspricht
+ * dem übrigen Netz (die Pumpe würde die Verluste der Nachbarzweige „falsch"
+ * sehen).
+ *
+ * Deshalb wird der Zweig im nächsten Durchgang durch einen Widerstand ersetzt,
+ * der bei genau dem verfügbaren Druck den Reglervolumenstrom führt – das
+ * entspricht einem Netz, in dem der Zweig die Reglermenge zieht und der
+ * überschüssige Druck **im Regler** abgebaut wird (also alles oberhalb von
+ * Regeldruck + Verlust des vorgeschalteten Elements). Die Iteration wird
+ * beendet, sobald sich die Widerstände nicht mehr nennenswert ändern.
+ */
+function nextValveROverrides(
+  result: HydraulicResult,
+  regulated: Map<string, RadiatorData>,
+  radiatorTemps: Map<string, number>,
+  thermostatTemps: Map<string, number> | undefined,
+  current: ReadonlyMap<string, number>,
+): { next: Map<string, number>; changed: boolean } {
+  const next = new Map<string, number>();
+  for (const [nodeId, d] of regulated) {
+    const roomTemp = radiatorTemps.get(nodeId) ?? d.roomStartTemp;
+    const sensed = thermostatTemps?.get(nodeId) ?? roomTemp;
+    const capM3h = radiatorRegulatedFlow(d, sensed);
+    if (capM3h === undefined || capM3h <= 0) continue;
+    const flow = result.radiatorFlows.find(f => f.nodeId === nodeId);
+    if (!flow) continue;
+    // Nur wenn der Regler greift (bzw. genau an der Grenze liegt), wird gedrosselt.
+    if (flow.flowM3h < capM3h - 1e-9) continue;
+    const Q = capM3h / 3600;
+    next.set(nodeId, flow.availablePressurePa / (Q * Q));
+  }
+
+  let changed = next.size !== current.size;
+  if (!changed) {
+    for (const [nodeId, R] of next) {
+      const prev = current.get(nodeId);
+      if (prev === undefined || Math.abs(R - prev) > REGULATED_R_TOL * Math.max(R, prev)) {
+        changed = true;
+        break;
+      }
+    }
+  }
+  return { next, changed };
+}
+
+/**
+ * Hydraulische Lösung des Netzes.
+ *
+ * Enthält das Netz Ventile mit Differenzdruckregler, wird intern so lange
+ * nachiteriert, bis die vom Regler vorgegebenen Volumenströme mit der
+ * Druckverteilung des übrigen Netzes zusammenpassen (siehe
+ * {@link nextValveROverrides}). Ohne solche Ventile ändert sich nichts – es
+ * wird genau ein Durchgang gerechnet.
+ */
 export function solveHydraulics(
   nodes: HydraNode[],
   edges: PipeEdgeData[],
@@ -533,6 +673,41 @@ export function solveHydraulics(
     /** Anhebung des Erzeugerpumpen-Sollwerts in % (z. B. Abtauvorgang). */
     generatorPumpBoostPercent?: number;
   }
+): HydraulicResult {
+  const regulated = regulatedRadiators(nodes);
+  if (regulated.size === 0) return solveCore(nodes, edges, radiatorTemps, options, EMPTY_OVERRIDES);
+
+  let overrides: ReadonlyMap<string, number> = EMPTY_OVERRIDES;
+  let result = solveCore(nodes, edges, radiatorTemps, options, overrides);
+  for (let iteration = 0; iteration < MAX_REGULATED_ITERATIONS && !result.error; iteration++) {
+    const { next, changed } = nextValveROverrides(
+      result, regulated, radiatorTemps, options?.thermostatTemps, overrides);
+    if (!changed) break;
+    overrides = next;
+    result = solveCore(nodes, edges, radiatorTemps, options, overrides);
+  }
+  return result;
+}
+
+/** Einzelner Lösungsdurchgang (ohne Regler-Iteration). */
+function solveCore(
+  nodes: HydraNode[],
+  edges: PipeEdgeData[],
+  radiatorTemps: Map<string, number>,
+  options: {
+    supplyTemp?: number;
+    valvePositions?: Map<string, number>;
+    /**
+     * Vom Thermostatfühlkörper wahrgenommene Raumtemperatur je Heizkörper
+     * (Stellgliedträgheit). Nur für Heizkörper mit Ventileinsatz relevant;
+     * ohne Angabe wird die tatsächliche Raumtemperatur verwendet.
+     */
+    thermostatTemps?: Map<string, number>;
+    generatorFlow?: number; // m³/h – used when heat-generator acts as circuit pump
+    /** Anhebung des Erzeugerpumpen-Sollwerts in % (z. B. Abtauvorgang). */
+    generatorPumpBoostPercent?: number;
+  } | undefined,
+  valveROverrides: ReadonlyMap<string, number>,
 ): HydraulicResult {
   const supplyTemp = options?.supplyTemp ?? 70;
 
@@ -555,7 +730,7 @@ export function solveHydraulics(
   const pumpOutEdge = topology.supplyEdgeId ? edgeById.get(topology.supplyEdgeId) : undefined;
   if (!pumpOutEdge) return empty('Pumpe nicht verbunden');
 
-  const ctx: TreeCtx = { nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf, thermostatTemps: options?.thermostatTemps };
+  const ctx: TreeCtx = { nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf, thermostatTemps: options?.thermostatTemps, valveROverrides };
   const downstream = buildSubtree(
     pumpOutEdge.target, ctx, radiatorTemps,
     options?.valvePositions, new Set()

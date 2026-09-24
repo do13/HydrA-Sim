@@ -38,6 +38,37 @@ export interface ValveInsert {
    * aus dem bekannten Wert derselben Reihe abgeleitet (siehe `valveFullOpenKvs`).
    */
   fullOpenKvs: (number | null)[];
+  /**
+   * kV-Wert des Elements **vor** dem Differenzdruckregler [m³/h].
+   *
+   * Damit wird der **volumenstromabhängige Druckverlust des Reglers selbst**
+   * beschrieben (über den Ausgangsdruck hinaus): Der Regler braucht auf der
+   * Vorderseite umso mehr Druck, je mehr Wasser er durchlassen soll –
+   * $\Delta p_{vor}(\dot V) = (\dot V / k_{V,vor})^2 \cdot 1\,\text{bar}$.
+   *
+   * Folge: Das Ventil braucht bei großen Volumenströmen einen höheren
+   * **Vordruck**, um überhaupt regeln zu können (siehe
+   * {@link valveRequiredUpstreamPressurePa}). Ist er nicht vorhanden, wirkt die
+   * Anordnung wie die Reihenschaltung von Einsatz und diesem Element.
+   *
+   * Der Wert ist rechnerisch eine Reihenschaltung (Widerstände addieren sich,
+   * $1/k^2$), hydraulisch bedeutet er aber eine Druckanforderung, keine
+   * zusätzliche Drossel – die Durchflussgrenze des Ventils hängt allein am
+   * Ventileinsatz (`regulatedDpPa`).
+   */
+  upstreamKvs?: number[];
+  /**
+   * Differenzdruckregler („dynamisches" Ventil): hält über dem Ventileinsatz
+   * diesen Differenzdruck [Pa] konstant – z. B. 10 000 Pa = 100 mbar.
+   *
+   * Wirkung: Der Volumenstrom ist nach oben begrenzt auf
+   * $k_V(\text{Voreinstellung}, \Delta T) \cdot \sqrt{\Delta p_{reg} / 1\,\text{bar}}$
+   * (nur der **Einsatz** sieht den Regeldruck, nicht das vorgeschaltete
+   * Element) und damit unabhängig vom Druck, der im Netz zur Verfügung steht.
+   * Reicht der Vordruck nicht aus, kann der Regler seinen Sollwert nicht halten
+   * und die Anordnung verhält sich wie eine Reihenschaltung (siehe `upstreamKvs`).
+   */
+  regulatedDpPa?: number;
 }
 
 // ── Datenbank ─────────────────────────────────────────────────────────────────
@@ -64,8 +95,82 @@ const AV9: ValveInsert = {
   fullOpenKvs: [null, null, null, null, null, null, null, null, 1.2],
 };
 
+/**
+ * Oventrop A – **keine** Voreinstellung (eine einzige Stufe).
+ *
+ * - 1 K: 0,50 · 1,5 K: 0,73 · 2 K: 0,95 · vollständig geöffnet (4 K): 1,35 m³/h
+ */
+const OVENTROP_A: ValveInsert = {
+  id: 'OventropA',
+  name: 'Oventrop A',
+  description: 'ohne Voreinstellung, voll offen (4 K) 1,35 m³/h',
+  presetCount: 1,
+  curves: [
+    { deviationK: 1, kvs: [0.50] },
+    { deviationK: 1.5, kvs: [0.73] },
+    { deviationK: 2, kvs: [0.95] },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [1.35],
+};
+
+/**
+ * Danfoss RA-N (8 Voreinstellstufen).
+ *
+ * - 1 K: 0,04 / 0,09 / 0,15 / 0,22 / 0,28 / 0,33 / 0,36 / 0,43
+ * - 2 K: 0,04 / 0,09 / 0,16 / 0,25 / 0,36 / 0,43 / 0,52 / 0,73
+ * - vollständig geöffnet (4 K), Voreinstellung 8: 0,90 m³/h
+ *   (Werte kleinerer Voreinstellungen über das Reihenwiderstandsmodell)
+ */
+const RA_N_CURVES: ValveInsertCurve[] = [
+  { deviationK: 1, kvs: [0.04, 0.09, 0.15, 0.22, 0.28, 0.33, 0.36, 0.43] },
+  { deviationK: 2, kvs: [0.04, 0.09, 0.16, 0.25, 0.36, 0.43, 0.52, 0.73] },
+];
+const RA_N_FULL_OPEN: (number | null)[] = [null, null, null, null, null, null, null, 0.9];
+
+const DANFOSS_RA_N: ValveInsert = {
+  id: 'DanfossRAN',
+  name: 'Danfoss RA-N',
+  description: '8 Voreinstellstufen, voll offen (Voreinstellung 8) 0,90 m³/h',
+  presetCount: 8,
+  curves: RA_N_CURVES,
+  fullOpenDeviationK: 4,
+  fullOpenKvs: RA_N_FULL_OPEN,
+};
+
+/**
+ * Danfoss RA-DV („dynamisches" Ventil) – Kombination aus
+ * Differenzdruckregler (100 mbar) und einem RA-N.
+ *
+ * Die RA-N-Kurven sind hier **kopiert**, nicht referenziert: Der RA-DV lässt
+ * sich damit unabhängig vom RA-N ändern.
+ *
+ * Vor dem Differenzdruckregler sitzt ein weiteres Element mit kV 1,3. Es liegt
+ * **vor** dem Regler und beschreibt dessen eigenen, volumenstromabhängigen
+ * Druckverlust: Bei großen Volumenströmen braucht das Ventil entsprechend mehr
+ * Vordruck, damit der Regler seine 100 mbar halten kann. Die Durchflussgrenze
+ * selbst hängt nur am Ventileinsatz (`regulatedDpPa`).
+ */
+const RA_DV_CURVES: ValveInsertCurve[] = [
+  { deviationK: 1, kvs: [0.04, 0.06, 0.09, 0.14, 0.18, 0.22, 0.26, 0.3] },
+  { deviationK: 2, kvs: [0.04, 0.07, 0.10, 0.16, 0.22, 0.34, 0.38, 0.5] },
+];
+
+const RA_DV_FULL_OPEN: (number | null)[] = [null, null, null, null, null, null, null, 0.6];
+const DANFOSS_RA_DV: ValveInsert = {
+  id: 'DanfossRADV',
+  name: 'Danfoss RA-DV',
+  description: 'Differenzdruckregler 50 mbar + RA-N-Kurve (kopiert) + kV 1 vor dem Regler',
+  presetCount: 8,
+  curves: RA_DV_CURVES,
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [...RA_DV_FULL_OPEN],
+  upstreamKvs: [0.6],
+  regulatedDpPa: 5000, // 100 mbar
+};
+
 /** Alle bekannten Ventileinsätze. */
-export const VALVE_INSERTS: ValveInsert[] = [AV9];
+export const VALVE_INSERTS: ValveInsert[] = [AV9, DANFOSS_RA_N, OVENTROP_A, DANFOSS_RA_DV];
 
 /** Standard-Ventileinsatz für neue Auslegungen. */
 export const DEFAULT_VALVE_INSERT_ID = AV9.id;
@@ -124,11 +229,15 @@ const fullOpenCache = new Map<string, number[]>();
  * Prozent (siehe `valveInserts.test.ts`).
  *
  * Ist kein voll-offen-Wert bekannt, dient die Bezugsreihe selbst als Obergrenze.
+ *
+ * Wie {@link valveKvsAt} liefert die Funktion den wirksamen kV-Wert des
+ * Ventils – also einschließlich des Elements vor dem Differenzdruckregler, das
+ * nur greift, solange der Regler nicht regeln kann.
  */
 export function valveFullOpenKvs(insert: ValveInsert, preset: number): number {
   const table = fullOpenTable(insert);
   const idx = clampPresetIndex(insert, preset);
-  return table[idx];
+  return seriesKv(table[idx], insert.upstreamKvs);
 }
 
 function fullOpenTable(insert: ValveInsert): number[] {
@@ -165,15 +274,47 @@ function clampPresetIndex(insert: ValveInsert, preset: number): number {
   return Math.min(insert.presetCount, Math.max(1, p)) - 1;
 }
 
+/** kV-Wert aus einem hydraulischen Widerstand [Pa/(m³/s)²]. */
+function kvFromResistance(resistance: number): number {
+  return 3600 * Math.sqrt(1e5 / Math.max(resistance, 1e-12));
+}
+
+/** Hydraulischer Widerstand eines Elements mit dem kV-Wert [m³/h]. */
+function resistanceOfKv(kVm3h: number): number {
+  return 1e5 / Math.pow(kVm3h / 3600, 2);
+}
+
 /**
- * Wirksamer kV-Wert [m³/h] des Ventileinsatzes bei gegebener Regelabweichung.
+ * Reihenschaltung im Widerstandsraum: Widerstände addieren sich, kV-Werte nicht.
+ *
+ * Rechnerisch gilt das für jedes Element, das im Wasserweg vor oder hinter dem
+ * Ventileinsatz liegt – auch für das Element, das den Druckverlust eines
+ * Differenzdruckreglers beschreibt (siehe `upstreamKvs`).
+ */
+function seriesKv(kVm3h: number, extraKvs: number[] | undefined): number {
+  if (!extraKvs || extraKvs.length === 0) return kVm3h;
+  let R = resistanceOfKv(kVm3h);
+  for (const k of extraKvs) if (k > 0) R += resistanceOfKv(k);
+  return kvFromResistance(R);
+}
+
+/** Gesamtwiderstand der Elemente **vor** dem Differenzdruckregler [Pa/(m³/s)²]. */
+function upstreamResistance(insert: ValveInsert): number {
+  let R = 0;
+  for (const k of insert.upstreamKvs ?? []) if (k > 0) R += resistanceOfKv(k);
+  return R;
+}
+
+/**
+ * kV-Wert des **Ventileinsatzes selbst** (ohne das Element vor dem
+ * Differenzdruckregler), interpoliert zwischen den tabellierten Regelabweichungen.
  *
  * Stützstellen: 0 K → 0 (Ventil geschlossen), die tabellierten kV-Reihen und
  * „vollständig geöffnet" bei `fullOpenDeviationK`. Dazwischen linear, oberhalb
  * `fullOpenDeviationK` konstant auf dem voll-offen-Wert. Negative
  * Regelabweichungen (Raum wärmer als Sollwert) ergeben 0.
  */
-export function valveKvsAt(insert: ValveInsert, preset: number, deviationK: number): number {
+function insertKvAt(insert: ValveInsert, preset: number, deviationK: number): number {
   const idx = clampPresetIndex(insert, preset);
   const fullOpen = fullOpenTable(insert)[idx];
   if (!(deviationK > 0)) return 0;
@@ -200,6 +341,79 @@ export function valveKvsAt(insert: ValveInsert, preset: number, deviationK: numb
 }
 
 /**
+ * Wirksamer kV-Wert des **Ventils** (Ventileinsatz + Element vor dem Regler) bei
+ * gegebener Regelabweichung.
+ *
+ * Nur dieser Wert beschreibt den hydraulischen Widerstand des Ventils, wenn der
+ * Differenzdruckregler **nicht** regeln kann (Vordruck zu klein). Bei einem
+ * Ventil mit `upstreamKvs` ist er kleiner als der kV-Wert des Einsatzes selbst –
+ * das ist der Widerstand des Reglers, den dieser zum Durchlassen des
+ * Volumenstroms braucht (siehe {@link valveRequiredUpstreamPressurePa}).
+ *
+ * Kann der Regler regeln, ist der Durchfluss dagegen allein durch den Einsatz
+ * begrenzt ({@link valveRegulatedFlowM3h}).
+ */
+export function valveKvsAt(insert: ValveInsert, preset: number, deviationK: number): number {
+  return seriesKv(insertKvAt(insert, preset, deviationK), insert.upstreamKvs);
+}
+
+/**
+ * Druckverlust des Elements **vor** dem Differenzdruckregler [Pa] bei `flowM3h`.
+ *
+ * Das ist der Druck, den der Regler auf seiner Vorderseite über den Regeldruck
+ * hinaus braucht, um diesen Volumenstrom durchzulassen:
+ * $\Delta p_{vor} = (\dot V / k_{V,vor})^2 \cdot 1\,\text{bar}$.
+ * Ohne `upstreamKvs` (also ohne Regler) ist der Verlust 0.
+ */
+export function valveUpstreamLossPa(insert: ValveInsert, flowM3h: number): number {
+  const R = upstreamResistance(insert);
+  if (R <= 0 || !(flowM3h > 0)) return 0;
+  return R * Math.pow(flowM3h / 3600, 2);
+}
+
+/**
+ * Mindest-Vordruck [Pa], den das Ventil braucht, damit der Differenzdruckregler
+ * seinen Sollwert halten kann – **Regeldruck + Verlust vor dem Regler**:
+ *
+ * $$\Delta p_{nötig} = \Delta p_{reg} + (\dot V / k_{V,vor})^2 \cdot 1\,\text{bar}$$
+ *
+ * Weil der Verlust quadratisch mit dem Volumenstrom steigt, braucht das Ventil
+ * bei großen Durchflüssen deutlich mehr Vordruck. Ohne Volumenstromangabe wird
+ * die Reglergrenze selbst eingesetzt (der Druck, den das Ventil an seinem
+ * Auslegungspunkt braucht). `undefined` = kein Differenzdruckregler.
+ */
+export function valveRequiredUpstreamPressurePa(
+  insert: ValveInsert, preset: number, deviationK: number, flowM3h?: number,
+): number | undefined {
+  const dpReg = insert.regulatedDpPa;
+  if (!dpReg || dpReg <= 0) return undefined;
+  const flow = flowM3h ?? valveRegulatedFlowM3h(insert, preset, deviationK) ?? 0;
+  return dpReg + valveUpstreamLossPa(insert, flow);
+}
+
+/**
+ * Volumenstrom-Begrenzung durch einen **Differenzdruckregler** [m³/h].
+ *
+ * Der Regler hält `regulatedDpPa` über dem Ventileinsatz konstant – nur der
+ * **Einsatz** sieht diesen Druck, deshalb wird hier der Einsatz-kV-Wert (ohne
+ * das vorgeschaltete Element) verwendet. Der Volumenstrom ist damit auf
+ * $k_{V,Einsatz} \cdot \sqrt{\Delta p_{reg} / 1\,\text{bar}}$
+ * begrenzt und unabhängig vom Druck, der im Netz zur Verfügung steht.
+ *
+ * Der Regler kann diese Grenze nur halten, wenn vor dem Ventil zusätzlich der
+ * Verlust des vorgeschalteten Elements ansteht (siehe
+ * {@link valveRequiredUpstreamPressurePa}).
+ * `undefined` = kein Regler vorhanden.
+ */
+export function valveRegulatedFlowM3h(
+  insert: ValveInsert, preset: number, deviationK: number,
+): number | undefined {
+  const dpPa = insert.regulatedDpPa;
+  if (!dpPa || dpPa <= 0) return undefined;
+  return insertKvAt(insert, preset, deviationK) * Math.sqrt(dpPa / 1e5);
+}
+
+/**
  * Relative Öffnung des Ventils bezogen auf den voll-offen-kV-Wert der
  * eingestellten Voreinstellung (0..1). Dient der Anzeige (Öffnungsgrad) und
  * ersetzt den früheren Hub aus dem Proportionalbereich.
@@ -211,14 +425,51 @@ export function valveRelativeOpening(insert: ValveInsert, preset: number, deviat
 }
 
 /**
+ * Volumenstrom, den das Ventil bei einer verfügbaren Druckdifferenz
+ * `availablePressurePa` durchlässt [m³/h].
+ *
+ * - ohne Differenzdruckregler: $Q = k_V \cdot \sqrt{\Delta p / 1\,\text{bar}}$
+ * - mit Differenzdruckregler: der kleinere Wert aus dieser Beziehung und der
+ *   Reglergrenze (siehe {@link valveRegulatedFlowM3h}).
+ *
+ * Beide Schreibweisen sind gleichbedeutend: Der Regler hält seine Grenze nur,
+ * wenn vor dem Ventil
+ * $\Delta p_{nötig} = \Delta p_{reg} + (\dot V/k_{V,vor})^2 \cdot 1\,\text{bar}$
+ * ansteht. Setzt man dort die Reglergrenze ein und formt um, erhält man genau
+ * $k_{V,Einsatz} \le \dot V \big/ \sqrt{(\Delta p - \Delta p_{reg})/1\,\text{bar}}$,
+ * also dieselbe Bedingung wie das Minimum aus Reihenschaltung und Grenze
+ * (nachgerechnet in `valveTypes.test.ts`). Reicht der Vordruck nicht, ist der
+ * Regler offen und es gilt die reine Reihenschaltung aus Einsatz und
+ * vorgeschaltetem Element.
+ */
+export function valveDesignFlowM3h(
+  insert: ValveInsert, preset: number, deviationK: number, availablePressurePa: number,
+): number {
+  const staticFlow = valveKvsAt(insert, preset, deviationK) * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
+  const cap = valveRegulatedFlowM3h(insert, preset, deviationK);
+  return cap === undefined ? staticFlow : Math.min(staticFlow, cap);
+}
+
+/**
  * Kleinste Voreinstellung, deren kV-Wert bei `deviationK` den geforderten Wert
  * erreicht. Reicht keine Stufe aus, wird die größte Voreinstellung geliefert
  * (die Voreinstellung wird damit niemals unterdimensioniert gewählt).
+ *
+ * Für Ventile mit Differenzdruckregler ist nicht der kV-Wert des Einsatzes
+ * maßgebend, sondern der Volumenstrom, den der Regler freigibt: Der Einsatz
+ * sieht immer nur den Regeldruck. Deshalb wird intern in Volumenströmen
+ * verglichen (siehe {@link valveDesignFlowM3h}).
  */
-export function designValvePreset(insert: ValveInsert, requiredKv: number, deviationK: number): number {
+export function designValvePreset(
+  insert: ValveInsert,
+  requiredKv: number,
+  deviationK: number,
+  availablePressurePa = 1e5,
+): number {
   if (!(requiredKv > 0)) return 1;
+  const requiredFlow = requiredKv * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
   for (const p of valvePresets(insert)) {
-    if (valveKvsAt(insert, p, deviationK) >= requiredKv) return p;
+    if (valveDesignFlowM3h(insert, p, deviationK, availablePressurePa) >= requiredFlow) return p;
   }
   return insert.presetCount;
 }

@@ -18,7 +18,7 @@ import { SourceNode } from './components/nodes/SourceNode';
 import { PumpNode } from './components/nodes/PumpNode';
 import { TeeNode } from './components/nodes/TeeNode';
 import { RadiatorNode } from './components/nodes/RadiatorNode';
-import { BufferSourceNode, BufferNode } from './components/nodes/BufferSourceNode';
+import { BufferNode } from './components/nodes/BufferNode';
 import { HeatGeneratorNode } from './components/nodes/HeatGeneratorNode';
 import { FlowBypassNode } from './components/nodes/FlowBypassNode';
 import { PipeEdge } from './components/edges/PipeEdge';
@@ -32,11 +32,12 @@ import { SimTimelineContext } from './context/SimTimelineContext';
 import { TopologyContext } from './context/TopologyContext';import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
-import { designValvePresets } from './engine/valveDesign';
+import { designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
 import type { RadiatorFlow } from './engine/hydraulics';
-import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash, migrateNetwork } from './utils/export';
+import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
 import type { NetworkExport } from './utils/export';
 import { exampleProjects } from './utils/examples';
+import standardProjectJson from '../examples/hydra-sim-standardprojekt.json';
 import { formatPressure } from './utils/units';
 import { applyValveSettings, collectValveSettings } from './utils/valveSnapshots';
 import {
@@ -52,9 +53,6 @@ import {
   type GlobalParams,
   type PipeData,
   type RadiatorData,
-  type SourceData,
-  type BufferSourceData,
-  type BufferData,
   type KvsSnapshot,
 } from './types';
 
@@ -63,85 +61,29 @@ const nodeTypes = {
   pump: PumpNode,
   tee: TeeNode,
   radiator: RadiatorNode,
-  'buffer-source': BufferSourceNode,
   'buffer': BufferNode,
   'heat-generator': HeatGeneratorNode,
   'flow-bypass': FlowBypassNode,
 };
 const edgeTypes = { pipe: PipeEdge };
 
-const initialNodes: HydraNode[] = [
-  {
-    id: 'source-0',
-    type: 'source',
-    position: { x: 60, y: 210 },
-    data: { label: 'Wärmequelle', supplyTemp: 50 },
-  },
-  {
-    id: 'pump-0',
-    type: 'pump',
-    position: { x: 270, y: 210 },
-    data: { label: 'Pumpe', mode: 'constant-pressure', constantPressure: 5000, constantFlow: 0.5, maxHead: 6, maxPower: 40 },
-  },
-  {
-    id: 'tee-0',
-    type: 'tee',
-    position: { x: 490, y: 222 },
-    data: { label: 'T-Stück' },
-  },
-  {
-    id: 'radiator-0',
-    type: 'radiator',
-    position: { x: 660, y: 110 },
-    data: {
-      label: 'HK Wohnzimmer',
-      nominalPower: 1500,
-      kVs: 0.4,
-      targetTemp: 21,
-      proportionalBand: 2,
-      roomStartTemp: 20,
-      roomHeatCapacity: 500,
-      roomHeatLoss: 15,
-    },
-  },
-  {
-    id: 'radiator-1',
-    type: 'radiator',
-    position: { x: 490, y: 390 },
-    data: {
-      label: 'HK Schlafzimmer',
-      nominalPower: 1000,
-      kVs: 0.3,
-      targetTemp: 21,
-      proportionalBand: 2,
-      roomStartTemp: 20,
-      roomHeatCapacity: 400,
-      roomHeatLoss: 12,
-    },
-  },
-];
-
-const initialEdges: PipeEdgeData[] = [
-  { id: 'pipe-0', source: 'source-0', target: 'pump-0', type: 'pipe', data: { innerDiameter: 20, length: 2 } },
-  { id: 'pipe-1', source: 'pump-0', target: 'tee-0', type: 'pipe', data: { innerDiameter: 18, length: 5 } },
-  { id: 'pipe-2', source: 'tee-0', sourceHandle: 'a', target: 'radiator-0', type: 'pipe', data: { innerDiameter: 15, length: 4 } },
-  { id: 'pipe-3', source: 'tee-0', sourceHandle: 'b', target: 'radiator-1', type: 'pipe', data: { innerDiameter: 15, length: 6 } },
-];
+/**
+ * Startprojekt der Anwendung: `examples/hydra-sim-standardprojekt.json`.
+ *
+ * Das Netz, die globalen Parameter (u. a. Außentemperatur) und der Projektname
+ * stammen aus dieser Datei – die Anwendung startet also mit dem
+ * Standardprojekt, und das Beispiel ist nur an einer Stelle gepflegt.
+ */
+const standardProject = standardProjectJson as unknown as NetworkExport;
+const initialNodes: HydraNode[] = standardProject.nodes;
+const initialEdges: PipeEdgeData[] = standardProject.edges;
+const initialGlobalParams: GlobalParams = standardProject.globalParams;
+const initialProjectName = standardProject.name?.trim() || 'Unbenanntes Projekt';
 
 function FlowApp() {
   const [nodes, setNodes, onNodesChange] = useNodesState<HydraNode>(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<PipeEdgeData>(initialEdges);
-  const [globalParams, setGlobalParams] = useState<GlobalParams>({
-    outsideTemp: -5,
-    simDuration: 36000,
-    timeStep: 30,
-    valveActuatorTime: 600,
-    designSupplyTemp: 55,
-    kvsMaxDpRadiator: 10000,
-    kvsMaxFlowRadiator: 0.5,
-    kvsMinSpread: 3,
-    externalHeatSources: [],
-  });
+  const [globalParams, setGlobalParams] = useState<GlobalParams>(initialGlobalParams);
   const [hydraulicResult, setHydraulicResult] = useState<HydraulicResult | null>(null);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simBalance, setSimBalance] = useState<EnergyBalance | null>(null);
@@ -161,7 +103,7 @@ function FlowApp() {
   const [currentProjectId, setCurrentProjectId] = useState<string | undefined>(undefined);
   const [showStorageModal, setShowStorageModal] = useState(false);
   // Projektname: Titelleiste + Projektdatei
-  const [projectName, setProjectName] = useState('Unbenanntes Projekt');
+  const [projectName, setProjectName] = useState(initialProjectName);
   useEffect(() => {
     document.title = projectName.trim() ? `${projectName} – HydrA-Sim` : 'HydrA-Sim';
   }, [projectName]);
@@ -170,17 +112,19 @@ function FlowApp() {
   const solveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /**
-   * Netzwerk in den Editor übernehmen (JSON-Import, Beispielprojekt, Share-Link).
-   * Migriert Altnetze, übernimmt den Projektnamen und verwirft alte Ergebnisse.
+   * Netzwerk in den Editor übernehmen (JSON-Import, Beispielprojekt, Share-Link,
+   * lokal gespeicherte Version). Übernimmt den Projektnamen und verwirft alte
+   * Ergebnisse.
    */
   const applyNetwork = useCallback((net: NetworkExport) => {
-    const migrated = migrateNetwork(net.nodes as HydraNode[], net.edges as PipeEdgeData[]);
-    setNodes(migrated.nodes);
-    setEdges(migrated.edges);
+    const nextNodes = net.nodes as HydraNode[];
+    const nextEdges = net.edges as PipeEdgeData[];
+    setNodes(nextNodes);
+    setEdges(nextEdges);
     if (net.globalParams) setGlobalParams(prev => {
       // „Basis"-Snapshot aus dem geladenen Netz (Zieltemperatur, Ventileinsatz,
       // kV-Wert und Voreinstellung jedes Heizkörpers)
-      const basisSnapshot: KvsSnapshot = { id: 'kvs-basis', name: 'Basis (geladen)', settings: collectValveSettings(migrated.nodes) };
+      const basisSnapshot: KvsSnapshot = { id: 'kvs-basis', name: 'Basis (geladen)', settings: collectValveSettings(nextNodes) };
       // Keep user's custom snapshots (excluding any previous Basis), add the new Basis
       const userSnapshots = (prev.kvsSnapshots ?? []).filter(s => s.id !== 'kvs-basis');
       const loadedSnapshots = (net.globalParams.kvsSnapshots ?? []).filter(s => s.id !== 'kvs-basis');
@@ -214,22 +158,15 @@ function FlowApp() {
       nodes.filter(n => n.type === 'radiator')
         .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
     );
-    const sourceNode    = nodes.find(n => n.type === 'source');
-    const legacyBufNode = nodes.find(n => n.type === 'buffer-source');
-    const newBufNode    = nodes.find(n => n.type === 'buffer');
     const genNode       = nodes.find(n => n.type === 'heat-generator');
-    const supplyTemp = legacyBufNode
-      ? (legacyBufNode.data as BufferSourceData).bufferInitTemp
-      : newBufNode
-      ? (newBufNode.data as BufferData).bufferInitTemp
-      : ((sourceNode?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70);
+    const supplyTemp = resolveSupplyTemp(nodes, globalParams);
     // Pass flow only for flow-based pump modes; pressure modes compute Q inside the solver
     const genPumpMode = (genNode?.data as any)?.pumpMode as string | undefined;
     const isGenPressureMode = genPumpMode === 'constant-pressure' || genPumpMode === 'proportional-pressure';
     const generatorFlow = (genNode && !isGenPressureMode) ? ((genNode.data as any).pumpConstantFlow ?? 0.5) : undefined;
     setHydraulicResult({ ...solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp, generatorFlow }), outsideTemp: globalParams.outsideTemp, supplyTempUsed: supplyTemp });
     setShowHydraulicsReport(true);
-  }, [nodes, edges, globalParams.designSupplyTemp, globalParams.outsideTemp]);
+  }, [nodes, edges, globalParams]);
 
   const handleCreateKvsSnapshot = useCallback((name: string) => {
     const snapshot: KvsSnapshot = {
@@ -409,14 +346,7 @@ function FlowApp() {
             nodes.filter(n => n.type === 'radiator')
               .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
           );
-          const legBuf = nodes.find(n => n.type === 'buffer-source');
-          const newBuf = nodes.find(n => n.type === 'buffer');
-          const src = nodes.find(n => n.type === 'source');
-          const initSupplyTemp = legBuf
-            ? (legBuf.data as BufferSourceData).bufferInitTemp
-            : newBuf
-            ? (newBuf.data as BufferData).bufferInitTemp
-            : ((src?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70);
+          const initSupplyTemp = resolveSupplyTemp(nodes, globalParams);
           setHydraulicResult({ ...solveHydraulics(nodes, edges, radiatorTemps), outsideTemp: globalParams.outsideTemp, supplyTempUsed: initSupplyTemp });
         }
       }
@@ -708,13 +638,7 @@ function FlowApp() {
             selectedEdge={selectedEdge}
             onUpdateNode={handleUpdateNode}
             onUpdateEdge={handleUpdateEdge}
-            supplyTemp={
-              nodes.find(n => n.type === 'buffer-source')
-                ? (nodes.find(n => n.type === 'buffer-source')!.data as BufferSourceData).bufferInitTemp
-                : nodes.find(n => n.type === 'buffer')
-                ? (nodes.find(n => n.type === 'buffer')!.data as BufferData).bufferInitTemp
-                : ((nodes.find(n => n.type === 'source')?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70)
-            }
+            supplyTemp={resolveSupplyTemp(nodes, globalParams)}
             outsideTemp={globalParams.outsideTemp}
             globalParams={globalParams}
             allNodes={nodes}
