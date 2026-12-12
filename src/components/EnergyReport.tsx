@@ -1,5 +1,6 @@
 import type { SimulationResult, EnergyBalance } from '../engine/simulation';
 import { designHeatLoadW } from '../engine/thermodynamics';
+import { groupRooms, syncRoomFields } from '../engine/rooms';
 import type { HydraNode, RadiatorData, HeatGeneratorData, BufferData, GlobalParams } from '../types';
 
 // ── COP / SPF calculation ────────────────────────────────────────────────────
@@ -63,7 +64,8 @@ export function computeEnergyReport(
   const outsideTemp = globalParams.outsideTemp;
 
   // ── Radiator energy ──────────────────────────────────────────────────────
-  const radNodes = nodes.filter(n => n.type === 'radiator');
+  // Eine Zeile je Raum (mehrere Heizflächen eines Raums zusammengefasst)
+  const rooms = groupRooms(syncRoomFields(nodes)).rooms;
   const deliveredByRad = new Map<string, number>(); // Wh
   for (const r of result[0].radiators) deliveredByRad.set(r.nodeId, 0);
 
@@ -75,9 +77,10 @@ export function computeEnergyReport(
     }
   }
 
-  const radiators: RadiatorEnergyRow[] = radNodes.map(n => {
-    const d = n.data as RadiatorData;
-    const delivered = deliveredByRad.get(n.id) ?? 0;
+  const radiators: RadiatorEnergyRow[] = rooms.map(room => {
+    const d: RadiatorData = room.lead;
+    const n = { id: room.leadId };
+    const delivered = room.memberIds.reduce((s, id) => s + (deliveredByRad.get(id) ?? 0), 0);
     const theoretical = designHeatLoadW(d.roomHeatLoss, d.roomStartTemp, outsideTemp) * simDurationH;
     const overheating = delivered - theoretical;
 
@@ -95,7 +98,7 @@ export function computeEnergyReport(
 
     return {
       nodeId: n.id,
-      label: d.label,
+      label: room.memberIds.length > 1 ? `${room.name} (${room.memberIds.length} Heizflächen)` : (room.named ? `${room.name} – ${d.label}` : d.label),
       deliveredWh: delivered,
       theoreticalWh: theoretical,
       overheatingWh: overheating,

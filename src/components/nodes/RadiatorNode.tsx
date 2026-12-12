@@ -73,6 +73,11 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
       </div>
 
       <div className="px-3 py-2">
+        {typeof data.room === 'string' && data.room.trim() && (
+          <div className={`text-[10px] text-center font-semibold ${c.sub} -mt-0.5 mb-1 truncate`} title="Raum – Heizflächen mit gleichem Raumnamen teilen sich die Raumtemperatur">
+            ⌂ {data.room.trim()}
+          </div>
+        )}
         {isFloor ? (
           // Symbol: Rohrschlange im Estrich
           <svg width="96" height="28" viewBox="0 0 96 28" className="mx-auto mb-1.5" aria-hidden>

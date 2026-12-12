@@ -3,7 +3,8 @@ import type { HydraulicResult } from '../engine/hydraulics';
 import type { HydraNode, RadiatorData, SourceData, BufferData, TeeData, GlobalParams, MixerData, PipeData, PipeEdgeData } from '../types';
 import { isFloorHeating, floorPartOf } from '../engine/floorHeating';
 import { paToMbar, formatPressure } from '../utils/units';
-import { radiatorEquilibriumTemp, radiatorValveKv } from '../engine/hydraulics';
+import { radiatorValveKv } from '../engine/hydraulics';
+import { groupRooms, roomDataOf, roomEquilibriumTemp } from '../engine/rooms';
 import { getFitting, fittingKv, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
 
 interface Props {
@@ -56,6 +57,23 @@ export const HydraulicsReport = memo(function HydraulicsReport({
   const totalCalcW = radiatorFlows.reduce((s, r) => s + (r.heatW ?? 0), 0);
   const hasMixers = mixers.length > 0;
 
+  // Gleichgewichtstemperatur je Raum (alle Heizflächen eines Raums zusammen),
+  // mit Ventilstellung: das Ventil öffnet, wenn der Raum kälter wird.
+  const roomIndex = groupRooms(nodes);
+  const roomEq = new Map<string, number>();
+  for (const room of roomIndex.rooms) {
+    const members = room.memberIds.flatMap(id => {
+      const rf = radiatorFlows.find(x => x.nodeId === id);
+      const data = nodes.find(n => n.id === id)?.data as RadiatorData | undefined;
+      return rf && data && !data.disabled && rf.availablePressurePa > 0
+        ? [{ data: { ...data, ...roomDataOf(roomIndex, id, data) }, supplyTemp: rf.supplyTemp ?? supplyTemp, availablePressurePa: rf.availablePressurePa }]
+        : [];
+    });
+    if (members.length === 0 || !(room.lead.roomHeatLoss > 0)) continue;
+    const eq = roomEquilibriumTemp(members, globalParams.outsideTemp, room.lead.roomHeatLoss);
+    for (const id of room.memberIds) roomEq.set(id, eq);
+  }
+
   // Junctions with non-trivial pressure data
   const junctionNodes = nodes.filter(n => n.type === 'tee' && nodePressures.has(n.id));
 
@@ -105,9 +123,9 @@ export const HydraulicsReport = memo(function HydraulicsReport({
               // Gleichgewichtstemperatur mit Ventilstellung: das Ventil öffnet,
               // wenn der Raum kälter wird – deshalb auch bei statisch 0 W gültig.
               const supplyHere = r.supplyTemp ?? supplyTemp;
-              const tEq = d.roomHeatLoss > 0 && r.availablePressurePa > 0
-                ? radiatorEquilibriumTemp(d, supplyHere, r.availablePressurePa, globalParams.outsideTemp, d.roomHeatLoss)
-                : null;
+              const tEq = roomEq.get(r.nodeId) ?? null;
+              const room = roomIndex.roomOf.get(r.nodeId);
+              const multiRoom = room && room.memberIds.length > 1 ? room : undefined;
               // Wirksamer kV-Wert bei der Raumtemperatur dieses Abgleichs
               const valveKv = radiatorValveKv(d, d.roomStartTemp);
               return (
@@ -115,6 +133,11 @@ export const HydraulicsReport = memo(function HydraulicsReport({
                   <td className="px-3 py-1 font-medium text-gray-700">
                     {r.circuitId && <span className="text-violet-500" title="hinter einem Mischerkreis">↳ </span>}
                     {d.label}
+                    {room?.named && (
+                      <span className="block text-[10px] font-normal text-gray-400" title={multiRoom ? 'Heizflächen dieses Raums teilen sich Raumtemperatur und Heizlast' : undefined}>
+                        Raum {room.name}{multiRoom ? ` · ${multiRoom.memberIds.length} Heizflächen` : ''}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-1 text-gray-500">
                     {d.valveType ? `${d.valveType} / ${d.valvePreset ?? '–'}` : '— (Altdaten)'}

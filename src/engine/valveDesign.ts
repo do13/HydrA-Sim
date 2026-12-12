@@ -21,6 +21,7 @@
 import type { HydraNode, PipeEdgeData, GlobalParams, RadiatorData, SourceData, BufferData } from '../types';
 import { solveHydraulics, valveControlOf, emitterSeriesR, lockshieldR } from './hydraulics';
 import { designHeatLoadW } from './thermodynamics';
+import { groupRooms, syncRoomFields, heatShares, emitterCapacityW, type RoomIndex } from './rooms';
 import { computeEmitterHeat } from './emitter';
 import { isFloorHeating } from './floorHeating';
 import {
@@ -32,6 +33,8 @@ import type { PipeData } from '../types';
 
 export interface ValveDesignResult {
   nodeId: string;
+  /** Wärmebedarf, für den ausgelegt wurde [W] (bei mehreren Heizflächen im Raum: deren Anteil). */
+  designHeatW?: number;
   /** Gewählter Ventileinsatz. */
   valveType: string;
   /** Gewählte Voreinstellung (kleinste ausreichende Stufe). */
@@ -105,6 +108,46 @@ function flowForMinSpread(minSpread: number, T_VL: number, T_room: number, d: Ra
   return (lo + hi) / 2;
 }
 
+/** Raumtemperatur im Auslegungspunkt (Thermostatkopf: Soll − Regeldifferenz). */
+function designRoomTemp(d: RadiatorData, designDeviationK: number): number {
+  return valveControlOf(d) !== 'thermostat' ? d.targetTemp : d.targetTemp - designDeviationK;
+}
+function designMinSpread(d: RadiatorData, globalParams: GlobalParams): number {
+  return isFloorHeating(d) ? (globalParams.kvsMinSpreadFloor ?? 5) : globalParams.kvsMinSpread;
+}
+
+/**
+ * Wärmebedarf je Heizfläche [W] im Auslegungspunkt: Raumheizlast × Anteil.
+ *
+ * Mehrere Heizflächen eines Raums (gleicher Raumname) teilen sich die Last
+ * nach ihrer Leistung bei Mindestspreizung – also bei dem größten Volumenstrom,
+ * den die Auslegung zulässt. So arbeiten alle beim selben Anteil ihrer
+ * Leistungsfähigkeit. `nodes` muss bereits mit `syncRoomFields` abgeglichen sein.
+ */
+export function emitterHeatRequirements(
+  nodes: HydraNode[],
+  globalParams: GlobalParams,
+  supplyOf: (nodeId: string) => number,
+  roomIndex: RoomIndex = groupRooms(nodes),
+): Map<string, number> {
+  const designDeviationK = globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K;
+  const nodeById = new Map(nodes.map(n => [n.id, n]));
+  const dataOf = (id: string) => nodeById.get(id)!.data as RadiatorData;
+  const heatReq = new Map<string, number>();
+  for (const room of roomIndex.rooms) {
+    const lead = room.lead;
+    const Q_room = designHeatLoadW(lead.roomHeatLoss, lead.roomStartTemp, globalParams.outsideTemp);
+    if (room.memberIds.length === 1) { heatReq.set(room.memberIds[0], Q_room); continue; }
+    const shares = heatShares(room, dataOf, id => {
+      const d = dataOf(id);
+      const T_VL = supplyOf(id), T_room = designRoomTemp(d, designDeviationK);
+      return emitterCapacityW(d, flowForMinSpread(designMinSpread(d, globalParams), T_VL, T_room, d), T_VL, T_room);
+    });
+    for (const [id, share] of shares) heatReq.set(id, Q_room * share);
+  }
+  return heatReq;
+}
+
 /**
  * Legt für jeden Heizkörper Ventileinsatz und Voreinstellung aus.
  *
@@ -118,10 +161,13 @@ function flowForMinSpread(minSpread: number, T_VL: number, T_room: number, d: Ra
  * unverändert gelassen.
  */
 export function designValvePresets(
-  nodes: HydraNode[],
+  inputNodes: HydraNode[],
   edges: PipeEdgeData[],
   globalParams: GlobalParams,
 ): { results: ValveDesignResult[]; balancing: BalancingDesignResult[]; error?: string; converged: boolean } {
+  // Heizflächen eines Raums: gleiche Raumdaten, die Heizlast wird aufgeteilt
+  const nodes = syncRoomFields(inputNodes);
+  const roomIndex = groupRooms(nodes);
   const radiatorNodes = nodes.filter(n => n.type === 'radiator');
   if (radiatorNodes.length === 0) return { results: [], balancing: [], converged: true };
 
@@ -129,23 +175,25 @@ export function designValvePresets(
   const radiatorTemps = new Map(
     radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
   );
-  const { kvsMaxDpRadiator, kvsMaxFlowRadiator, kvsMinSpread } = globalParams;
+  const { kvsMaxDpRadiator, kvsMaxFlowRadiator } = globalParams;
   const designDeviationK = globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K;
 
   /** Auslegung für einen einzelnen Heizkörper bei gegebenem verfügbaren Δp. */
-  const designOne = (node: HydraNode, dpAvail: number, insert: ValveInsert, T_VL: number): ValveDesignResult | null => {
+  // Thermostatkopf: Auslegung bei der Auslegungs-Regeldifferenz. Stellantrieb
+  // (auf/zu) oder ungeregelt: das Ventil ist im Heizbetrieb voll offen, der
+  // Raum soll den Sollwert erreichen.
+  const roomAtDesignOf = (d: RadiatorData) => designRoomTemp(d, designDeviationK);
+  const minSpreadOf = (d: RadiatorData) => designMinSpread(d, globalParams);
+
+  /** Auslegung für einen einzelnen Heizkörper bei gegebenem verfügbaren Δp und Wärmebedarf. */
+  const designOne = (node: HydraNode, dpAvail: number, insert: ValveInsert, T_VL: number, Q_req: number): ValveDesignResult | null => {
     const d = node.data as RadiatorData;
     if (dpAvail <= 0) return null;
-
-    const Q_req = designHeatLoadW(d.roomHeatLoss, d.roomStartTemp, globalParams.outsideTemp);
     if (Q_req <= 0) return null;
 
-    // Thermostatkopf: Auslegung bei der Auslegungs-Regeldifferenz. Stellantrieb
-    // (auf/zu) oder ungeregelt: das Ventil ist im Heizbetrieb voll offen, der
-    // Raum soll den Sollwert erreichen.
     const switched = valveControlOf(d) !== 'thermostat';
     const deviationK = switched ? insert.fullOpenDeviationK : designDeviationK;
-    const roomAtDesign = switched ? d.targetTemp : d.targetTemp - designDeviationK;
+    const roomAtDesign = roomAtDesignOf(d);
     const flow_req = flowForHeat(Q_req, T_VL, roomAtDesign, d);
 
     // Rücklaufverschraubung übernimmt den Abgleich, wenn das Thermostatventil
@@ -169,7 +217,7 @@ export function designValvePresets(
     // Obergrenze aus maximalem Volumenstrom (voll geöffnet)
     const kVs_maxFlow = kvFor(kvsMaxFlowRadiator);
     // Obergrenze aus minimaler Spreizung (voll geöffnet)
-    const minSpread = isFloorHeating(d) ? (globalParams.kvsMinSpreadFloor ?? 5) : kvsMinSpread;
+    const minSpread = minSpreadOf(d);
     const flow_minSpread = flowForMinSpread(minSpread, T_VL, roomAtDesign, d);
     const kVs_maxSpread = kvFor(flow_minSpread);
 
@@ -191,6 +239,7 @@ export function designValvePresets(
     }
     return {
       lockshieldSetting,
+      designHeatW: Q_req,
       nodeId: node.id,
       valveType: insert.id,
       valvePreset,
@@ -250,14 +299,19 @@ export function designValvePresets(
     const hydraulics = solveHydraulics(applyPresets(presets), applyBalancing(), radiatorTemps, { supplyTemp });
     if (hydraulics.error) return { results: [], balancing: [], error: hydraulics.error, converged: false };
 
+    // Hinter einem Mischer gilt dessen Vorlauftemperatur
+    const supplyOf = (id: string) => hydraulics.radiatorFlows.find(r => r.nodeId === id)?.supplyTemp ?? supplyTemp;
+    // Wärmebedarf je Heizfläche: Raumheizlast × Anteil. Mehrere Heizflächen
+    // eines Raums teilen sich die Last nach ihrer Leistung bei Mindestspreizung.
+    const heatReq = emitterHeatRequirements(nodes, globalParams, supplyOf, roomIndex);
+
     results = [];
     for (const node of radiatorNodes) {
       const insert = insertOf(node);
       if (!insert) continue;
       const rf = hydraulics.radiatorFlows.find(r => r.nodeId === node.id);
       const dpAvail = rf?.availablePressurePa ?? 0;
-      // Hinter einem Mischer gilt dessen Vorlauftemperatur
-      const r = designOne(node, dpAvail, insert, rf?.supplyTemp ?? supplyTemp);
+      const r = designOne(node, dpAvail, insert, supplyOf(node.id), heatReq.get(node.id) ?? 0);
       if (r) results.push(r);
     }
 

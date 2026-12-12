@@ -8,6 +8,7 @@ import type {
   HydraNode, PipeEdgeData, PipeData, RadiatorData, PumpData, HeatGeneratorData, MixerData, SourceData,
 } from '../types';
 import { isFloorHeating } from '../engine/floorHeating';
+import { roomNameOf } from '../engine/rooms';
 import { getValveInsert } from '../utils/valveInserts';
 import { getFitting, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
 
@@ -82,7 +83,9 @@ function nodeLines(n: HydraNode, h?: HydraulicResult): string[] {
     case 'radiator': {
       const d = n.data as RadiatorData;
       const ins = getValveInsert(d.valveType);
+      const room = roomNameOf(d);
       const lines = [
+        ...(room ? [`Raum ${room}`] : []),
         isFloorHeating(d) ? `FBH ${fmt(d.floorArea ?? 0)} m² · VA ${d.pipeSpacingCm ?? 15}` : `${d.nominalPower} W${d.catalog ? ` · Typ ${d.catalog.type} ${d.catalog.heightMm}×${d.catalog.lengthMm}` : ''}`,
         ins ? `${ins.name}${ins.presetCount > 1 ? ` / ${d.valvePreset ?? ins.presetCount}` : ''}` : `kVs ${d.kVs}`,
       ];

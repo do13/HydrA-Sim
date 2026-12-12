@@ -6,6 +6,7 @@ import { getExternalHeatPowerAtTime } from './thermodynamics';
 import { computeEmitterHeat } from './emitter';
 import { floorParams, floorPartOf } from './floorHeating';
 import { discoverTopology } from './topology';
+import { groupRooms, syncRoomFields } from './rooms';
 import {
   stepBuffer, generatorOutletTemp,
   getGeneratorSensorTemp, computeVariablePower, isLockoutActive,
@@ -199,10 +200,13 @@ function getTotalExternalHeatPower(
 // ── Main simulation ───────────────────────────────────────────────────────────
 
 export function runSimulation(
-  nodes: HydraNode[],
+  inputNodes: HydraNode[],
   edges: PipeEdgeData[],
   globalParams: GlobalParams
 ): RunSimResult {
+  // Heizflächen mit demselben Raumnamen: gleiche Raumdaten, ein Raumzustand
+  const nodes = syncRoomFields(inputNodes);
+  const roomIndex = groupRooms(nodes);
   const radiatorNodes = nodes.filter(n => n.type === 'radiator');
   if (radiatorNodes.length === 0) return { result: [], truncated: false, error: 'Keine Heizkörper im Netz' };
 
@@ -603,24 +607,31 @@ export function runSimulation(
     // 6. Room temperature update (Euler forward)
     {
       const dt_h = dt / 3600;
-      for (const n of radiatorNodes) {
-        const d = n.data as RadiatorData;
-        const roomTemp = roomTemps.get(n.id)!;
-        const entry = radData.find(r => r.nodeId === n.id)!;
-        const C_eff = d.roomHeatCapacity + (pipeCapPerRad.get(n.id) ?? 0);
+      // Je Raum: Wärme aller Heizflächen, Verlust, Kapazität und Fremdwärme
+      // einmal; alle Heizflächen des Raums sehen dieselbe Raumtemperatur.
+      for (const room of roomIndex.rooms) {
+        const d = room.lead;
+        const roomTemp = roomTemps.get(room.leadId)!;
+        let roomHeatW = 0;
+        let pipeCap = 0;
+        for (const id of room.memberIds) {
+          const entry = radData.find(r => r.nodeId === id)!;
+          roomHeatW += entry.roomHeatW;
+          pipeCap += pipeCapPerRad.get(id) ?? 0;
+          // Fußbodenheizung: Estrich nimmt die Differenz Wasser- minus Raumleistung auf
+          const T_s = screedTemps.get(id);
+          if (T_s !== undefined) {
+            const C_s = screedCap.get(id) ?? 1;
+            screedTemps.set(id, T_s + dt * (entry.heatW - entry.roomHeatW) / (C_s * 3600));
+          }
+          accRadiatorWh += entry.heatW * dt_h;
+        }
+        const C_eff = d.roomHeatCapacity + pipeCap;
         const externalHeatW = getTotalExternalHeatPower(d, globalParams, timeSec);
         const envelopeW = d.roomHeatLoss * (roomTemp - globalParams.outsideTemp);
-        roomTemps.set(n.id,
-          roomTemp + dt * (entry.roomHeatW + externalHeatW - envelopeW) / (C_eff * 3600)
-        );
-        // Fußbodenheizung: Estrich nimmt die Differenz Wasser- minus Raumleistung auf
-        const T_s = screedTemps.get(n.id);
-        if (T_s !== undefined) {
-          const C_s = screedCap.get(n.id) ?? 1;
-          screedTemps.set(n.id, T_s + dt * (entry.heatW - entry.roomHeatW) / (C_s * 3600));
-        }
+        const next = roomTemp + dt * (roomHeatW + externalHeatW - envelopeW) / (C_eff * 3600);
+        for (const id of room.memberIds) roomTemps.set(id, next);
         // Energy balance accumulation
-        accRadiatorWh += entry.heatW * dt_h;
         accExternalWh += externalHeatW * dt_h;
         accEnvelopeWh += envelopeW * dt_h;
       }
@@ -770,7 +781,8 @@ export function runSimulation(
     for (const n of radiatorNodes) {
       const d = n.data as RadiatorData;
       const dT = (roomTemps.get(n.id) ?? d.roomStartTemp) - (T_room_init.get(n.id) ?? d.roomStartTemp);
-      roomStorageWh += d.roomHeatCapacity * dT;
+      // Raumkapazität einmal je Raum (bei der ersten Heizfläche)
+      if (roomIndex.roomOf.get(n.id)?.leadId === n.id) roomStorageWh += d.roomHeatCapacity * dT;
       pipeStorageWh += (pipeCapPerRad.get(n.id) ?? 0) * dT;
     }
 

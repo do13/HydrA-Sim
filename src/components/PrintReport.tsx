@@ -37,10 +37,10 @@ export function PrintReport({ nodes, edges, globalParams, projectName, onUpdateM
   const today = new Date().toLocaleDateString('de-DE');
   const set = (p: Partial<ReportMeta>) => onUpdateMeta({ ...meta, ...p });
   const roomStatus = useMemo(
-    () => new Map(report.rooms.map(r => [r.nodeId, { eq: r.equilibriumTemp, target: r.targetTemp }])),
+    () => new Map(report.emitters.map(r => [r.nodeId, { eq: r.equilibriumTemp, target: r.targetTemp }])),
     [report],
   );
-  const warnings = report.rooms.flatMap(r => r.warnings.map(w => `${r.label}: ${w}`));
+  const warnings = report.rooms.flatMap(r => r.warnings.map(w => `${r.name}: ${w}`));
 
   return createPortal(
     <div className="print-root fixed inset-0 z-[1000] overflow-auto bg-gray-200 print:bg-white">
@@ -141,21 +141,45 @@ export function PrintReport({ nodes, edges, globalParams, projectName, onUpdateM
             </tr>
           </thead>
           <tbody>
-            {report.rooms.map(r => (
-              <tr key={r.nodeId} className="break-inside-avoid">
-                <Td>{r.circuit && <span className="text-gray-500">{r.circuit} › </span>}<b>{r.label}</b></Td>
-                <Td right>{fmt(r.targetTemp)}</Td>
-                <Td right>{fmt(r.heatLoadW, 0)}</Td>
-                <Td>{r.emitter}</Td>
-                <Td right>{r.nominalW != null ? fmt(r.nominalW, 0) : '—'}</Td>
-                <Td right className={r.heatW < r.heatLoadW * 0.95 ? 'font-semibold' : ''}>{fmt(r.heatW, 0)}</Td>
-                <Td>{r.valve}{r.lockshield && <><br /><span className="text-gray-700">RL: {r.lockshield}</span></>}</Td>
-                <Td right>{fmt(r.flowLh, 0)}</Td>
-                <Td right>{fmt(r.supplyTemp)} / {fmt(r.returnTemp)}</Td>
-                <Td right>{fmt(r.availableMbar, 0)}</Td>
-                <Td right className={r.warnings.length ? 'font-semibold' : ''}>{fmt(r.equilibriumTemp)}</Td>
-              </tr>
-            ))}
+            {report.rooms.map(room => {
+              const multi = room.emitters.length > 1;
+              const warn = room.warnings.length > 0;
+              const rows = room.emitters.map(r => (
+                <tr key={r.nodeId} className="break-inside-avoid">
+                  <Td className={multi ? 'pl-4' : ''}>
+                    {!multi && r.circuit && <span className="text-gray-500">{r.circuit} › </span>}
+                    {multi ? <>{r.circuit && <span className="text-gray-500">{r.circuit} › </span>}{r.label}</> : <b>{room.named ? `${room.name} – ${r.label}` : r.label}</b>}
+                  </Td>
+                  <Td right>{multi ? '' : fmt(r.targetTemp)}</Td>
+                  <Td right className={multi ? 'text-gray-600' : ''}>{multi ? `Anteil ${fmt(r.heatShareW, 0)}` : fmt(r.heatLoadW, 0)}</Td>
+                  <Td>{r.emitter}</Td>
+                  <Td right>{r.nominalW != null ? fmt(r.nominalW, 0) : '—'}</Td>
+                  <Td right className={!multi && r.heatW < r.heatLoadW * 0.95 ? 'font-semibold' : ''}>{fmt(r.heatW, 0)}</Td>
+                  <Td>{r.valve}{r.lockshield && <><br /><span className="text-gray-700">RL: {r.lockshield}</span></>}</Td>
+                  <Td right>{fmt(r.flowLh, 0)}</Td>
+                  <Td right>{fmt(r.supplyTemp)} / {fmt(r.returnTemp)}</Td>
+                  <Td right>{fmt(r.availableMbar, 0)}</Td>
+                  <Td right className={warn ? 'font-semibold' : ''}>{multi ? '' : fmt(r.equilibriumTemp)}</Td>
+                </tr>
+              ));
+              if (!multi) return rows;
+              return [
+                <tr key={room.key} className="break-inside-avoid bg-gray-50 font-semibold">
+                  <Td>{room.name} <span className="font-normal text-gray-500">({room.emitters.length} Heizflächen)</span></Td>
+                  <Td right>{fmt(room.targetTemp)}</Td>
+                  <Td right>{fmt(room.heatLoadW, 0)}</Td>
+                  <Td>{''}</Td>
+                  <Td right>{''}</Td>
+                  <Td right className={room.heatW < room.heatLoadW * 0.95 ? 'font-bold' : ''}>{fmt(room.heatW, 0)}</Td>
+                  <Td>{''}</Td>
+                  <Td right>{fmt(room.emitters.reduce((s, e) => s + e.flowLh, 0), 0)}</Td>
+                  <Td right>{''}</Td>
+                  <Td right>{''}</Td>
+                  <Td right className={warn ? 'font-bold' : ''}>{fmt(room.equilibriumTemp)}</Td>
+                </tr>,
+                ...rows,
+              ];
+            })}
           </tbody>
           <tfoot>
             <tr className="font-semibold">

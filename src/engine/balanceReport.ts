@@ -10,17 +10,23 @@
 import type {
   HydraNode, PipeEdgeData, GlobalParams, RadiatorData, PumpData, HeatGeneratorData, MixerData, PipeData,
 } from '../types';
-import { solveHydraulics, radiatorEquilibriumTemp, type HydraulicResult } from './hydraulics';
-import { resolveSupplyTemp } from './valveDesign';
+import { solveHydraulics, type HydraulicResult } from './hydraulics';
+import { resolveSupplyTemp, emitterHeatRequirements } from './valveDesign';
+import { groupRooms, syncRoomFields, roomEquilibriumTemp } from './rooms';
 import { designHeatLoadW } from './thermodynamics';
 import { isFloorHeating, floorPartOf } from './floorHeating';
 import { getValveInsert } from '../utils/valveInserts';
 import { getFitting, fittingKv, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
 import { getRadiatorMaker } from '../utils/radiatorCatalog';
 
+/** Eine Heizfläche. */
 export interface ReportRoomRow {
   nodeId: string;
   label: string;
+  /** Schlüssel des Raums (siehe `ReportRoom.key`). */
+  roomKey: string;
+  /** Anteil an der Raumheizlast, für den ausgelegt wird [W]. */
+  heatShareW: number;
   /** Mischerkreis, hinter dem die Heizfläche liegt. */
   circuit?: string;
   targetTemp: number;
@@ -42,6 +48,21 @@ export interface ReportRoomRow {
   /** Raumtemperatur im Gleichgewicht [°C]. */
   equilibriumTemp?: number;
   warnings: string[];
+}
+
+/** Ein Raum mit seinen Heizflächen. */
+export interface ReportRoom {
+  key: string;
+  name: string;
+  /** über einen Raumnamen gebildet (sonst: Einzelraum einer Heizfläche) */
+  named: boolean;
+  targetTemp: number;
+  heatLoadW: number;
+  heatW: number;
+  /** Raumtemperatur im Gleichgewicht aller Heizflächen [°C]. */
+  equilibriumTemp?: number;
+  warnings: string[];
+  emitters: ReportRoomRow[];
 }
 
 export interface ReportBalancingValve {
@@ -79,7 +100,10 @@ export interface BalanceReport {
   totalHeatW: number;
   totalNominalW: number;
   totalFloorAreaM2: number;
-  rooms: ReportRoomRow[];
+  /** Räume (mit ihren Heizflächen) in Zeichenreihenfolge. */
+  rooms: ReportRoom[];
+  /** Alle Heizflächen. */
+  emitters: ReportRoomRow[];
   balancingValves: ReportBalancingValve[];
   mixers: ReportMixer[];
   /** Hydraulik-Ergebnis (für das Schema). */
@@ -147,51 +171,79 @@ export function solveStaticBalance(nodes: HydraNode[], edges: PipeEdgeData[], gl
   };
 }
 
-export function buildBalanceReport(nodes: HydraNode[], edges: PipeEdgeData[], globalParams: GlobalParams): BalanceReport {
+export function buildBalanceReport(inputNodes: HydraNode[], edges: PipeEdgeData[], globalParams: GlobalParams): BalanceReport {
+  const nodes = syncRoomFields(inputNodes);
+  const roomIndex = groupRooms(nodes);
   const h = solveStaticBalance(nodes, edges, globalParams);
   const supplyTemp = h.supplyTempUsed ?? resolveSupplyTemp(nodes, globalParams);
   const designDeviationK = globalParams.kvsDesignDeviationK ?? 2;
   const empty: BalanceReport = {
     outsideTemp: globalParams.outsideTemp, supplyTemp, designDeviationK,
     totalFlowLh: 0, totalHeatLoadW: 0, totalHeatW: 0, totalNominalW: 0, totalFloorAreaM2: 0,
-    rooms: [], balancingValves: [], mixers: [],
+    rooms: [], emitters: [], balancingValves: [], mixers: [],
   };
   if (h.error) return { ...empty, error: h.error };
 
   const byId = new Map(nodes.map(n => [n.id, n]));
   const labelOf = (id: string) => String((byId.get(id)?.data as { label?: string } | undefined)?.label ?? id);
 
-  const rooms: ReportRoomRow[] = [];
-  for (const r of h.radiatorFlows) {
-    const node = byId.get(r.nodeId);
-    if (node?.type !== 'radiator') continue;
-    const d = node.data as RadiatorData;
-    const heatLoadW = designHeatLoadW(d.roomHeatLoss, d.targetTemp, globalParams.outsideTemp);
-    const supplyHere = r.supplyTemp ?? supplyTemp;
-    const eq = d.disabled ? null : radiatorEquilibriumTemp(d, supplyHere, r.availablePressurePa, globalParams.outsideTemp, d.roomHeatLoss);
-    const heatW = r.heatW ?? 0;
+  const flowOf = new Map(h.radiatorFlows.map(r => [r.nodeId, r]));
+  const supplyOf = (id: string) => flowOf.get(id)?.supplyTemp ?? supplyTemp;
+  const heatReq = emitterHeatRequirements(nodes, globalParams, supplyOf, roomIndex);
+
+  const emitters: ReportRoomRow[] = [];
+  const rooms: ReportRoom[] = [];
+  for (const room of roomIndex.rooms) {
+    const lead = room.lead;
+    const heatLoadW = designHeatLoadW(lead.roomHeatLoss, lead.targetTemp, globalParams.outsideTemp);
+    const members: ReportRoomRow[] = [];
+    const eqMembers: { data: RadiatorData; supplyTemp: number; availablePressurePa: number }[] = [];
     const warnings: string[] = [];
-    if (eq != null && eq < d.targetTemp - 0.5) warnings.push(`Soll ${fmt(d.targetTemp)} °C wird nicht erreicht (${fmt(eq)} °C)`);
-    if (eq != null && eq > d.targetTemp + 1.5) warnings.push(`überversorgt (${fmt(eq)} °C)`);
-    if (r.availablePressurePa > globalParams.kvsMaxDpRadiator * 2) warnings.push(`hoher Differenzdruck (${fmt(mbar(r.availablePressurePa), 0)} mbar) – Geräuschgefahr`);
-    if (r.surfaceTemp != null && r.surfaceTemp > 29) warnings.push(`Oberfläche ${fmt(r.surfaceTemp)} °C > 29 °C`);
+    for (const id of room.memberIds) {
+      const r = flowOf.get(id);
+      if (!r) continue;
+      const d = byId.get(id)!.data as RadiatorData;
+      const supplyHere = supplyOf(id);
+      eqMembers.push({ data: d, supplyTemp: supplyHere, availablePressurePa: r.availablePressurePa });
+      const multi = room.memberIds.length > 1;
+      const who = multi ? `${d.label}: ` : '';
+      if (r.availablePressurePa > globalParams.kvsMaxDpRadiator * 2) warnings.push(`${who}hoher Differenzdruck (${fmt(mbar(r.availablePressurePa), 0)} mbar) – Geräuschgefahr`);
+      if (r.surfaceTemp != null && r.surfaceTemp > 29) warnings.push(`${who}Oberfläche ${fmt(r.surfaceTemp)} °C > 29 °C`);
+      members.push({
+        nodeId: id,
+        label: d.label,
+        roomKey: room.key,
+        heatShareW: heatReq.get(id) ?? 0,
+        circuit: r.circuitId ? labelOf(r.circuitId) : undefined,
+        targetTemp: lead.targetTemp,
+        heatLoadW,
+        emitter: emitterText(d),
+        nominalW: isFloorHeating(d) ? undefined : d.nominalPower,
+        heatW: r.heatW ?? 0,
+        supplyTemp: supplyHere,
+        returnTemp: r.returnTemp,
+        flowLh: r.flowM3h * 1000,
+        valve: valveText(d),
+        lockshield: lockshieldText(d),
+        availableMbar: mbar(r.availablePressurePa),
+        warnings: [],
+      });
+    }
+    if (members.length === 0) continue;
+    // Anteile der Heizflächen (wie in der Auslegung) auf die Raumheizlast bezogen
+    const reqSum = members.reduce((s, m) => s + m.heatShareW, 0);
+    for (const m of members) m.heatShareW = reqSum > 0 ? heatLoadW * m.heatShareW / reqSum : heatLoadW / members.length;
+    const active = eqMembers.filter(m => !m.data.disabled);
+    const eq = active.length > 0 && lead.roomHeatLoss > 0
+      ? roomEquilibriumTemp(active, globalParams.outsideTemp, lead.roomHeatLoss)
+      : undefined;
+    if (eq != null && eq < lead.targetTemp - 0.5) warnings.unshift(`Soll ${fmt(lead.targetTemp)} °C wird nicht erreicht (${fmt(eq)} °C)`);
+    if (eq != null && eq > lead.targetTemp + 1.5) warnings.unshift(`überversorgt (${fmt(eq)} °C)`);
+    for (const m of members) { m.equilibriumTemp = eq; m.warnings = warnings; }
+    emitters.push(...members);
     rooms.push({
-      nodeId: r.nodeId,
-      label: d.label,
-      circuit: r.circuitId ? labelOf(r.circuitId) : undefined,
-      targetTemp: d.targetTemp,
-      heatLoadW,
-      emitter: emitterText(d),
-      nominalW: isFloorHeating(d) ? undefined : d.nominalPower,
-      heatW,
-      supplyTemp: supplyHere,
-      returnTemp: r.returnTemp,
-      flowLh: r.flowM3h * 1000,
-      valve: valveText(d),
-      lockshield: lockshieldText(d),
-      availableMbar: mbar(r.availablePressurePa),
-      equilibriumTemp: eq ?? undefined,
-      warnings,
+      key: room.key, name: room.name, named: room.named, targetTemp: lead.targetTemp, heatLoadW,
+      heatW: members.reduce((s, m) => s + m.heatW, 0), equilibriumTemp: eq, warnings, emitters: members,
     });
   }
 
@@ -251,13 +303,14 @@ export function buildBalanceReport(nodes: HydraNode[], edges: PipeEdgeData[], gl
     totalFlowLh: h.totalFlowM3h * 1000,
     totalHeatLoadW: rooms.reduce((s, r) => s + r.heatLoadW, 0),
     totalHeatW: rooms.reduce((s, r) => s + r.heatW, 0),
-    totalNominalW: rooms.reduce((s, r) => s + (r.nominalW ?? 0), 0),
+    totalNominalW: emitters.reduce((s, r) => s + (r.nominalW ?? 0), 0),
     totalFloorAreaM2: h.radiatorFlows.reduce((s, r) => {
       const d = byId.get(r.nodeId)?.data as RadiatorData | undefined;
       const f = byId.get(r.nodeId)?.type === 'radiator' && d ? floorPartOf(d) : undefined;
       return s + (f?.floorArea ?? 0);
     }, 0),
     rooms,
+    emitters,
     balancingValves,
     mixers,
     hydraulics: h,

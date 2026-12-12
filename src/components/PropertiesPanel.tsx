@@ -25,6 +25,8 @@ import type {
   DefrostEvent,
 } from '../types';
 import { createDefrostEvent } from '../types';
+import { groupRooms, roomNames, syncRoomFields } from '../engine/rooms';
+import { emitterHeatRequirements } from '../engine/valveDesign';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
 import { designHeatLoadW } from '../engine/thermodynamics';
@@ -919,8 +921,36 @@ function ReturnFloorEditor({ data, onUpdate, simRad, opPoint }: {
   );
 }
 
+/**
+ * Raum der Heizfläche. Übernommen wird beim Verlassen des Felds bzw. mit
+ * Enter – sonst träte die Heizfläche beim Tippen Zwischenständen bei
+ * („Bad" auf dem Weg zu „Badezimmer").
+ */
+function RoomNameField({ value, names, onCommit }: { value: string; names: string[]; onCommit: (v: string) => void }) {
+  // Neuer Wert von außen → neu einhängen (key am Aufrufer), kein Effekt nötig
+  const [draft, setDraft] = useState(value);
+  const commit = (v: string) => { if (v.trim() !== value.trim()) onCommit(v.trim()); };
+  return (
+    <>
+      <input
+        type="text"
+        list="hydra-room-names"
+        value={draft}
+        onChange={e => setDraft(e.target.value)}
+        onBlur={e => commit(e.currentTarget.value)}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+        placeholder="eigener Raum"
+        className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-400"
+      />
+      <datalist id="hydra-room-names">
+        {names.map(n => <option key={n} value={n} />)}
+      </datalist>
+    </>
+  );
+}
+
 function RadiatorPanel({
-  nodeId, data, onUpdate, supplyTemp, outsideTemp, globalParams,
+  nodeId, data, onUpdate, supplyTemp, outsideTemp, globalParams, allNodes = [],
 }: {
   nodeId: string;
   data: RadiatorData;
@@ -928,7 +958,13 @@ function RadiatorPanel({
   supplyTemp: number;
   outsideTemp: number;
   globalParams: GlobalParams;
+  allNodes?: HydraNode[];
 }) {
+  const roomIndex = groupRooms(allNodes);
+  const myRoom = roomIndex.roomOf.get(nodeId);
+  const roomMates = myRoom && myRoom.memberIds.length > 1
+    ? myRoom.memberIds.filter(id => id !== nodeId).map(id => String((allNodes.find(n => n.id === id)?.data as RadiatorData | undefined)?.label ?? id))
+    : [];
   const hydraulics = useHydraulics();
   const opPoint = hydraulics?.radiatorFlows.find(r => r.nodeId === nodeId);
   const flowM3h_current = opPoint?.flowM3h;
@@ -992,6 +1028,13 @@ function RadiatorPanel({
   // immer aus dem Wärmeabfluss.
   const heatLoadDeltaK = data.roomStartTemp - outsideTemp;
   const heatLoadW = Math.round(Q_req);
+  // Ziellinie der Kennlinie: bei mehreren Heizflächen im Raum deren Anteil
+  const qReqEmitter = roomMates.length > 0
+    ? emitterHeatRequirements(
+        syncRoomFields(allNodes), globalParams,
+        id => hydraulics?.radiatorFlows.find(r => r.nodeId === id)?.supplyTemp ?? supplyTemp,
+      ).get(nodeId) ?? Q_req
+    : Q_req;
   const setHeatLoad = (w: number) => {
     if (!(heatLoadDeltaK > 0)) return;
     const u = w / heatLoadDeltaK;
@@ -1055,6 +1098,19 @@ function RadiatorPanel({
             placeholder="Optional: Beschreibung dieses Heizkörpers"
           />
         </Field>
+        <Field label="Raum">
+          <RoomNameField
+            key={data.room ?? ''}
+            value={data.room ?? ''}
+            names={roomNames(allNodes)}
+            onCommit={v => onUpdate({ room: v || undefined })}
+          />
+        </Field>
+        <p className="text-xs text-gray-400 -mt-1">
+          {roomMates.length > 0
+            ? `Gemeinsamer Raum mit ${roomMates.join(', ')}: Solltemperatur, Raummodell und Fremdwärme gelten für alle; die Heizlast wird bei der Auslegung nach Leistung aufgeteilt.`
+            : 'Mehrere Heizflächen in einem Raum (z. B. zwei Heizkörper oder mehrere FBH-Kreise): gleichen Raumnamen eintragen.'}
+        </p>
       </Section>
       <Section title="Heizfläche">
         <Field label="Art">
@@ -1236,7 +1292,7 @@ function RadiatorPanel({
           />
         </Section>
       )}
-      <Section title="Raummodell">
+      <Section title={roomMates.length > 0 ? `Raummodell – ${myRoom!.name} (alle ${roomMates.length + 1} Heizflächen)` : 'Raummodell'}>
         <Field label="Starttemperatur">
           <NumInput value={data.roomStartTemp} onChange={v => onUpdate({ roomStartTemp: v })} min={-10} max={40} unit="°C" />
         </Field>
@@ -1296,7 +1352,7 @@ function RadiatorPanel({
           <DeferredChartMount height={140}>
             <RadiatorCurveChart
               curveData={curveData}
-              qReq={Q_req}
+              qReq={qReqEmitter}
               flow={flowM3h_current}
               qCurrent={Q_current}
               trlCurrent={T_RL_current}
@@ -2033,6 +2089,7 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
             supplyTemp={supplyTemp}
             outsideTemp={outsideTemp}
             globalParams={globalParams}
+            allNodes={allNodes}
           />
         )}
         {selectedNode?.type === 'tee' && (

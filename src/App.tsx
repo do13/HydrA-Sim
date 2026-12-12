@@ -35,6 +35,7 @@ import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
 import { designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
 import { PrintReport } from './components/PrintReport';
+import { updateEmitterInRoom } from './engine/rooms';
 import type { RadiatorFlow, MixerResult } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
 import type { NetworkExport } from './utils/export';
@@ -293,9 +294,8 @@ function FlowApp() {
 
   const handleUpdateNode = useCallback(
     (id: string, partial: Record<string, unknown>) => {
-      setNodes(ns =>
-        ns.map(n => (n.id === id ? ({ ...n, data: { ...n.data, ...partial } } as HydraNode) : n))
-      );
+      // Heizflächen eines Raums teilen sich die Raumdaten (engine/rooms.ts)
+      setNodes(ns => updateEmitterInRoom(ns, id, partial));
     },
     [setNodes]
   );

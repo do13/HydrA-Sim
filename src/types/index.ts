@@ -97,6 +97,11 @@ export type RadiatorData = Record<string, unknown> & {
    * das Thermostatventil selbst keine Voreinstellung hat.
    */
   lockshield?: FittingSetting;
+  /**
+   * Raum, den die Heizfläche beheizt. Heizflächen mit demselben Namen teilen
+   * sich Raumdaten und Raumtemperatur (siehe `engine/rooms.ts`); leer = eigener Raum.
+   */
+  room?: string;
   targetTemp: number; // °C, 12–28
   /**
    * @deprecated Durch die Ventileinsatzkennlinie ersetzt. Wird nur noch für
