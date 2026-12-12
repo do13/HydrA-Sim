@@ -213,7 +213,101 @@ const MANIFOLD_GENERIC: ValveInsert = {
 export const DEFAULT_FLOOR_VALVE_INSERT_ID = MANIFOLD_GENERIC.id;
 
 /** Alle bekannten Ventileinsätze. */
-export const VALVE_INSERTS: ValveInsert[] = [AV9, DANFOSS_RA_N, OVENTROP_A, DANFOSS_RA_DV, MANIFOLD_GENERIC];
+// ── IMI Heimeier ──────────────────────────────────────────────────────────────
+//
+// kV-Werte mit Thermostat-Kopf, DN 10/15/20 (bei V-exact II alle DN gleich).
+// „voll offen" (4 K) = kvs-Wert des Datenblatts.
+
+/**
+ * Heimeier V-exact II (seit 2012): stufenlose Präzisions-Voreinstellung 1 … 8,
+ * Werkseinstellung 8.
+ *
+ * Quelle: IMI Heimeier Datenblatt „V-exact II" (1210-01.483 DE, ed. 8, 10/2023),
+ * Tabelle „Ventilunterteil (DN 10/15/20) mit Thermostat-Kopf".
+ */
+const HEIMEIER_V_EXACT_II: ValveInsert = {
+  id: 'HeimeierVexactII',
+  name: 'Heimeier V-exact II',
+  description: 'seit 2012, Voreinstellung 1 … 8 (stufenlos), voll offen (8) 0,86 m³/h – Datenblatt 10/2023',
+  presetCount: 8,
+  curves: [
+    { deviationK: 1, kvs: [0.049, 0.082, 0.130, 0.215, 0.246, 0.303, 0.335, 0.343] },
+    { deviationK: 2, kvs: [0.049, 0.090, 0.150, 0.265, 0.330, 0.470, 0.590, 0.670] },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [0.049, 0.102, 0.185, 0.313, 0.420, 0.565, 0.740, 0.860],
+};
+
+/**
+ * Heimeier V-exakt (Vorgänger des V-exact II, bis 2012): Voreinstellung in
+ * sechs Stufen 1 … 6, Werkseinstellung 6.
+ *
+ * Quelle: Heimeier Katalog „Thermostat-Ventilunterteile" (01/2010), Technische
+ * Daten V-exakt, DN 10/15. Das Datenblatt nennt je Stufe einen Bereich
+ * kV min … max für die Regeldifferenz xp 0,4 … 1,0 K bzw. 0,5 … 2,0 K; die
+ * Kurven verwenden den Wert bei 1 K bzw. 2 K (jeweils „max.").
+ */
+const HEIMEIER_V_EXAKT: ValveInsert = {
+  id: 'HeimeierVexakt',
+  name: 'Heimeier V-exakt (alt, bis 2012)',
+  description: 'Vorgänger des V-exact II, Voreinstellung 1 … 6, voll offen (6) 0,73 m³/h – Katalog 2010',
+  presetCount: 6,
+  curves: [
+    { deviationK: 1, kvs: [0.038, 0.076, 0.126, 0.180, 0.234, 0.262] },
+    { deviationK: 2, kvs: [0.047, 0.098, 0.161, 0.234, 0.364, 0.468] },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [0.054, 0.104, 0.174, 0.247, 0.459, 0.730],
+};
+
+/**
+ * Heimeier F-exakt: Feinsteinstellung 1 … 6 für kleine Heizkörper / kleine
+ * Volumenströme (bis 2012).
+ *
+ * Quelle: Heimeier Katalog „Thermostat-Ventilunterteile" (01/2010), Technische
+ * Daten F-exakt, DN 10/15 (Bereiche wie beim V-exakt, Wert bei 1 K bzw. 2 K).
+ */
+const HEIMEIER_F_EXAKT: ValveInsert = {
+  id: 'HeimeierFexakt',
+  name: 'Heimeier F-exakt (alt, Feinsteinstellung)',
+  description: 'Feinsteinstellung 1 … 6 für kleine Volumenströme, voll offen (6) 0,35 m³/h – Katalog 2010',
+  presetCount: 6,
+  curves: [
+    { deviationK: 1, kvs: [0.016, 0.038, 0.057, 0.095, 0.141, 0.215] },
+    { deviationK: 2, kvs: [0.017, 0.041, 0.063, 0.111, 0.177, 0.316] },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [0.017, 0.041, 0.063, 0.114, 0.187, 0.350],
+};
+
+/**
+ * Heimeier Standard: Thermostat-Ventilunterteil **ohne** Voreinstellung
+ * (DN 15; DN 10 identisch bis auf kvs 1,25).
+ *
+ * Quelle: Heimeier Katalog „Thermostat-Ventilunterteile" (01/2010), Technische
+ * Daten Standard: kV bei 1,0 / 1,5 / 2,0 / 2,5 / 3,0 K, kvs 1,35.
+ */
+const HEIMEIER_STANDARD: ValveInsert = {
+  id: 'HeimeierStandard',
+  name: 'Heimeier Standard (ohne Voreinstellung)',
+  description: 'ohne Voreinstellung, DN 15, voll offen 1,35 m³/h – Katalog 2010',
+  presetCount: 1,
+  curves: [
+    { deviationK: 1, kvs: [0.25] },
+    { deviationK: 1.5, kvs: [0.37] },
+    { deviationK: 2, kvs: [0.49] },
+    { deviationK: 2.5, kvs: [0.58] },
+    { deviationK: 3, kvs: [0.66] },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [1.35],
+};
+
+export const VALVE_INSERTS: ValveInsert[] = [
+  AV9, DANFOSS_RA_N, OVENTROP_A, DANFOSS_RA_DV,
+  HEIMEIER_V_EXACT_II, HEIMEIER_V_EXAKT, HEIMEIER_F_EXAKT, HEIMEIER_STANDARD,
+  MANIFOLD_GENERIC,
+];
 
 /** Standard-Ventileinsatz für neue Auslegungen. */
 export const DEFAULT_VALVE_INSERT_ID = AV9.id;

@@ -34,6 +34,10 @@ Betroffene Dateien:
 | **Oventrop A** | – (eine Stufe) | 1 K, 1,5 K, 2 K | ≥ 4 K: 1,350 m³/h | **keine** Voreinstellung |
 | **Danfoss RA-N** | 1 … 8 | 1 K, 2 K | ≥ 4 K, Stufe 8: 0,900 m³/h | voll-offen-Reihe abgeleitet |
 | **Danfoss RA-DV** | 1 … 7, N (= 8) | 1 K, 2 K (React-Fühler, Datenblatt) | ≥ 4 K: voller Hub laut Datenblatt, N: 135 l/h | **Differenzdruckregler 50 mbar + kV 0,6 vor dem Regler** |
+| **Heimeier V-exact II** | 1 … 8 (stufenlos) | 1 K, 2 K | ≥ 4 K: kvs, Stufe 8: 0,860 m³/h | seit 2012, Datenblatt 10/2023 |
+| **Heimeier V-exakt** (alt) | 1 … 6 | 1 K, 2 K | ≥ 4 K: kvs, Stufe 6: 0,730 m³/h | bis 2012, Katalog 01/2010 |
+| **Heimeier F-exakt** (alt) | 1 … 6 | 1 K, 2 K | ≥ 4 K: kvs, Stufe 6: 0,350 m³/h | Feinsteinstellung für kleine Volumenströme |
+| **Heimeier Standard** | – (eine Stufe) | 1 / 1,5 / 2 / 2,5 / 3 K | ≥ 4 K: 1,350 m³/h | **keine** Voreinstellung |
 
 Die Kennlinien des RA-DV stammen aus dem Danfoss-Datenblatt (siehe
 „Dynamische Ventile“) und sind unabhängig vom RA-N.
@@ -74,6 +78,44 @@ Voreinstellstufen 1 … 8. kV-Werte [m³/h] aus der Herstellerangabe:
 
 Die voll-offene Zeile ist nach demselben Reihenwiderstandsmodell wie beim AV9
 abgeleitet (Anker: Voreinstellung 8, 0,900 m³/h).
+
+## Datenbank: IMI Heimeier
+
+Alle Werte sind Herstellerangaben mit Thermostat-Kopf (DN 10/15), „voll offen“ ist der
+kvs-Wert. Keine Ableitung nötig – die Unterlagen nennen alle drei Zeilen.
+
+**V-exact II** (seit 2012; Datenblatt 1210-01.483 DE ed. 8, 10/2023):
+
+| Voreinstellung | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| **kV bei 1 K** | 0,049 | 0,082 | 0,130 | 0,215 | 0,246 | 0,303 | 0,335 | 0,343 |
+| **kV bei 2 K** | 0,049 | 0,090 | 0,150 | 0,265 | 0,330 | 0,470 | 0,590 | 0,670 |
+| **kvs** (voll offen) | 0,049 | 0,102 | 0,185 | 0,313 | 0,420 | 0,565 | 0,740 | **0,860** |
+
+**V-exakt** (Vorgänger, bis 2012; Katalog „Thermostat-Ventilunterteile“ 01/2010).
+Der Katalog nennt je Stufe einen Bereich (xp 0,4 … 1,0 K bzw. 0,5 … 2,0 K); verwendet
+wird jeweils der obere Wert bei 1 K bzw. 2 K:
+
+| Voreinstellung | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| **kV bei 1 K** | 0,038 | 0,076 | 0,126 | 0,180 | 0,234 | 0,262 |
+| **kV bei 2 K** | 0,047 | 0,098 | 0,161 | 0,234 | 0,364 | 0,468 |
+| **kvs** (voll offen) | 0,054 | 0,104 | 0,174 | 0,247 | 0,459 | **0,730** |
+
+**F-exakt** (Feinsteinstellung, Katalog 01/2010):
+
+| Voreinstellung | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| **kV bei 1 K** | 0,016 | 0,038 | 0,057 | 0,095 | 0,141 | 0,215 |
+| **kV bei 2 K** | 0,017 | 0,041 | 0,063 | 0,111 | 0,177 | 0,316 |
+| **kvs** (voll offen) | 0,017 | 0,041 | 0,063 | 0,114 | 0,187 | **0,350** |
+
+**Standard** ohne Voreinstellung (DN 15, Katalog 01/2010): kV 0,25 / 0,37 / 0,49 /
+0,58 / 0,66 bei 1 / 1,5 / 2 / 2,5 / 3 K, kvs 1,35 (DN 10: 1,25). Standard-flachdichtend
+und „umgekehrte Flussrichtung“ haben dieselben Daten.
+
+Erkennen am Ventil: Ring **1–6** mit Raststufen → V-exakt (bzw. F-exakt bei
+Feinsteinstellung), **1–8** stufenlos → V-exact II, keine Zahlen → Standard.
 
 ## Dynamische Ventile (Differenzdruckregler)
 
@@ -363,4 +405,5 @@ Beispiel gespeicherten Voreinstellungen dem Auslegungsergebnis entsprechen.
 |---|---|
 | `src/__tests__/valveInserts.test.ts` | Datenbank, Tabellenwerte, Interpolation, abgeleitete voll-offen-Reihe, Modell-Gegenprobe, Auswahl der Stufe; Hydraulik (kV-Kennlinie ⇒ Volumenstrom) und Simulation (bleibende Regelabweichung, Schließen oberhalb des Sollwerts) |
 | `src/__tests__/valveDesign.test.ts` | Zielauslegung: kleinste ausreichende Stufe, Abhängigkeit von der Auslegungs-Regeldifferenz, Fixpunkt-Stabilität, Hydraulikfehler, Zusammenspiel mit der Simulation (beide Räume nahe der Zieltemperatur) |
+| `src/__tests__/heimeier.test.ts` | Heimeier V-exact II, V-exakt, F-exakt (alle Tabellenwerte, Monotonie), Standard, Auslegung |
 | `src/__tests__/valveTypes.test.ts` | Oventrop A (eine Stufe), RA-N (Tabellenwerte, abgeleitete voll-offen-Reihe), RA-DV (Datenblattwerte je Voreinstellung, 0,1 bar Mindestdruck, kV 0,6 vor dem Regler, Vordruck-Bedarf, Reglergrenze, Auslegung) sowie die Engine: Begrenzung des Durchflusses, Druckunabhängigkeit, Massenbilanz und Druckverschiebung zum Nachbarzweig, Gleichgewichtstemperatur und eine Simulation mit geregeltem Ventil |
