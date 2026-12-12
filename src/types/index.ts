@@ -7,6 +7,17 @@ export type SourceData = Record<string, unknown> & {
   supplyTemp: number; // °C
 };
 
+/**
+ * Punkt einer Pumpenkennlinie (Herstellerangabe): Förderhöhe bei Volumenstrom.
+ * Zwischen den Punkten wird linear interpoliert.
+ */
+export type PumpCurvePoint = {
+  /** Volumenstrom [m³/h]. */
+  flowM3h: number;
+  /** Förderhöhe / Restförderhöhe [Pa]. */
+  headPa: number;
+};
+
 export type PumpData = Record<string, unknown> & {
   label: string;
   description?: string;
@@ -17,6 +28,11 @@ export type PumpData = Record<string, unknown> & {
   maxHead: number;          // m (max head at Q=0; setpoint for proportional-pressure)
   maxPower: number;         // W (max electrical power)
   applyCurveLimit?: boolean; // when true, curve limits constant modes as an envelope
+  /**
+   * Herstellerkennlinie (≥ 2 Punkte). Ersetzt die Näherung aus `maxHead`/`maxPower`
+   * – sowohl als Betriebsart „Kennlinie" als auch als Begrenzung.
+   */
+  curvePoints?: PumpCurvePoint[];
 };
 
 export type TeeData = Record<string, unknown> & {
@@ -277,6 +293,8 @@ export type HeatGeneratorData = Record<string, unknown> & {
   pumpMaxHead?: number;        // m (max head for pressure modes and envelope)
   pumpMaxPower?: number;       // W (max power for envelope)
   pumpApplyCurveLimit?: boolean; // envelope on/off
+  /** Herstellerkennlinie der Erzeugerpumpe (≥ 2 Punkte), ersetzt `pumpMaxHead`/`pumpMaxPower`. */
+  pumpCurvePoints?: PumpCurvePoint[];
   lockoutPeriods: LockoutPeriod[];
   /**
    * Mindestvolumenstrom der Erzeugerpumpe in m³/h (0 = aus).

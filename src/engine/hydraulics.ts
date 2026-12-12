@@ -1,7 +1,10 @@
-import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData, HeatGeneratorData, MixerData, ValveControl, RtbData } from '../types';
+import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData, HeatGeneratorData, MixerData, ValveControl, RtbData, PumpCurvePoint } from '../types';
 import { computeEquilibriumRoomTemp } from './thermodynamics';
 import { computeEmitterHeat } from './emitter';
 import { floorParams, floorPartOf, hasReturnFloor } from './floorHeating';
+import {
+  pumpPhysicalMaxHead, pumpEnvelope, intersectPumpEnvelope, normalizePumpCurve, type PumpEnvelope,
+} from './pumpCurve';
 import { discoverTopology, type TopologyInfo } from './topology';
 import { computePrimaryFlow } from './bufferStorage';
 import {
@@ -17,38 +20,57 @@ const RHO_CP = 975 * 4180; // J/(m³·K)
 
 // ── Pump characteristic curve ────────────────────────────────────────────────
 
-/**
- * Physical pump maximum delivery head at a given flow (quadratic curve + power limit).
- * Independent of operating mode – usable as envelope for any mode.
- */
-export function pumpPhysicalMaxHead(maxHead_m: number, maxPower_W: number, flowM3h: number): number {
-  const p_max_Pa = maxHead_m * 10000;
-  const Q_m3s = flowM3h / 3600;
-  const Q_rated_m3s = maxPower_W / p_max_Pa;
-  const quadraticHead = p_max_Pa * Math.max(0, 1 - Math.pow(Q_m3s / Q_rated_m3s, 2));
-  const powerLimitHead = flowM3h > 0.0001 ? (maxPower_W / Q_m3s) : p_max_Pa;
-  return Math.min(quadraticHead, powerLimitHead);
+export { pumpPhysicalMaxHead };
+
+/** Kennlinie einer Pumpe (Herstellerkennlinie oder Näherung aus Förderhöhe/Leistung). */
+export function pumpNodeEnvelope(pd: PumpData): PumpEnvelope | undefined {
+  return pumpEnvelope(pd.maxHead, pd.maxPower, pd.curvePoints);
 }
 
-function pumpCurveDeliveryHead(pumpData: PumpData, flowM3h: number): number {
-  if (pumpData.mode !== 'efficiency-curve') return 0;
-  return pumpPhysicalMaxHead(pumpData.maxHead, pumpData.maxPower, flowM3h);
+/**
+ * Kennlinie der Erzeugerpumpe – nur wenn die Begrenzung aktiv ist
+ * (`pumpApplyCurveLimit`). Herstellerkennlinie vor Näherung.
+ */
+export function generatorPumpEnvelope(gd: HeatGeneratorData | undefined): PumpEnvelope | undefined {
+  if (!gd?.pumpApplyCurveLimit) return undefined;
+  return pumpEnvelope(gd.pumpMaxHead, gd.pumpMaxPower, gd.pumpCurvePoints);
+}
+
+/** Maximale Förderhöhe [m]: Nullförderhöhe der Herstellerkennlinie, sonst die Eingabe. */
+function effectiveMaxHead_m(maxHead_m: number | undefined, curve: PumpCurvePoint[] | undefined, fallback: number): number {
+  const c = normalizePumpCurve(curve);
+  return c ? c[0].headPa / 10000 : (maxHead_m ?? fallback);
 }
 
 // ── Pump operating point solvers ─────────────────────────────────────────────
 
-/** Efficiency-curve mode: iterative fixpoint to find curve ∩ system intersection. */
+/** Kennlinien-Betrieb: Schnittpunkt Pumpenkennlinie ∩ Anlagenkennlinie. */
 function solvePumpOperatingPoint(pumpData: PumpData, R_system: number): { Q_m3s: number; pumpPressure: number } {
-  const p_max_Pa = pumpData.maxHead * 10000;
-  const Q_rated_m3s = pumpData.maxPower / p_max_Pa;
-  let Q = Q_rated_m3s;
+  if (normalizePumpCurve(pumpData.curvePoints)) {
+    return intersectPumpEnvelope(pumpNodeEnvelope(pumpData)!, R_system);
+  }
+  // Parabel-Näherung: bisherige Fixpunktiteration (Ergebnisse alter Projekte bleiben identisch)
+  const head = (q: number) => pumpPhysicalMaxHead(pumpData.maxHead, pumpData.maxPower, q);
+  let Q = pumpData.maxPower / (pumpData.maxHead * 10000);
   for (let iter = 0; iter < 50; iter++) {
-    const p_available = pumpCurveDeliveryHead(pumpData, Q * 3600);
+    const p_available = head(Q * 3600);
     const Q_new = Math.sqrt(Math.max(0, p_available / R_system));
     if (Math.abs(Q_new - Q) < Math.max(1e-10, 1e-6 * Q)) return { Q_m3s: Q_new, pumpPressure: p_available };
     Q = Q_new;
   }
-  return { Q_m3s: Q, pumpPressure: pumpCurveDeliveryHead(pumpData, Q * 3600) };
+  return { Q_m3s: Q, pumpPressure: head(Q * 3600) };
+}
+
+/**
+ * Volumenstrom-Vorgabe mit Kennlinie als Grenze: reicht die Förderhöhe für
+ * Δp = R·Q² nicht, stellt sich der Schnittpunkt ein.
+ */
+function capFlowByEnvelope(
+  env: PumpEnvelope | undefined, R_system: number, Q_m3s: number,
+): { Q_m3s: number; pumpPressure: number } {
+  const needed = R_system * Q_m3s * Q_m3s;
+  if (!env || env.headPa(Q_m3s * 3600) >= needed) return { Q_m3s, pumpPressure: needed };
+  return intersectPumpEnvelope(env, R_system);
 }
 
 /**
@@ -61,14 +83,16 @@ export function solvePropPressureOperatingPoint(
   Q_design_m3s: number,
   R_system: number,
   envelopeMaxHead_m = 0,
-  envelopeMaxPower_W = 0
+  envelopeMaxPower_W = 0,
+  envelope?: PumpEnvelope,
 ): { Q_m3s: number; pumpPressure: number } {
-  const useEnvelope = envelopeMaxHead_m > 0 && envelopeMaxPower_W > 0;
+  const env = envelope
+    ?? (envelopeMaxHead_m > 0 && envelopeMaxPower_W > 0 ? pumpEnvelope(envelopeMaxHead_m, envelopeMaxPower_W) : undefined);
   let Q = Math.min(Q_design_m3s * 0.5, Math.sqrt(maxHead_Pa / Math.max(1, R_system)));
   for (let iter = 0; iter < 60; iter++) {
     const qRatio = Math.min(1, Q / Math.max(1e-9, Q_design_m3s));
     const Dp_set = maxHead_Pa * (0.5 + 0.5 * qRatio);
-    const Dp_env = useEnvelope ? pumpPhysicalMaxHead(envelopeMaxHead_m, envelopeMaxPower_W, Q * 3600) : Infinity;
+    const Dp_env = env ? env.headPa(Q * 3600) : Infinity;
     const Dp = Math.min(Dp_set, Dp_env);
     const Q_new = Math.sqrt(Math.max(0, Dp / R_system));
     if (Math.abs(Q_new - Q) < 1e-9) { Q = Q_new; break; }
@@ -76,7 +100,7 @@ export function solvePropPressureOperatingPoint(
   }
   const qRatio = Math.min(1, Q / Math.max(1e-9, Q_design_m3s));
   const Dp_set = maxHead_Pa * (0.5 + 0.5 * qRatio);
-  const Dp_env = useEnvelope ? pumpPhysicalMaxHead(envelopeMaxHead_m, envelopeMaxPower_W, Q * 3600) : Infinity;
+  const Dp_env = env ? env.headPa(Q * 3600) : Infinity;
   return { Q_m3s: Q, pumpPressure: Math.min(Dp_set, Dp_env) };
 }
 
@@ -611,24 +635,25 @@ export function solvePrimaryCircuit(
   const mode = gd.pumpMode;
   const boost = 1 + Math.max(0, pumpBoostPercent) / 100;
 
+  const env = generatorPumpEnvelope(gd);
+  const maxHead_m = effectiveMaxHead_m(gd.pumpMaxHead, gd.pumpCurvePoints, 3);
+
   if (mode === 'constant-pressure') {
-    const target = (gd.pumpConstantPressure ?? (gd.pumpMaxHead ?? 3) * 10000) * boost;
+    const target = (gd.pumpConstantPressure ?? maxHead_m * 10000) * boost;
     let dp = target;
     let Q_m3s = Math.sqrt(Math.max(0, target / R));
-    if (gd.pumpApplyCurveLimit && gd.pumpMaxHead && gd.pumpMaxPower) {
-      const envP = pumpPhysicalMaxHead(gd.pumpMaxHead, gd.pumpMaxPower, Q_m3s * 3600);
-      if (envP < target) { dp = envP; Q_m3s = Math.sqrt(Math.max(0, envP / R)); }
+    if (env) {
+      const envP = env.headPa(Q_m3s * 3600);
+      if (envP < target) ({ Q_m3s, pumpPressure: dp } = intersectPumpEnvelope(env, R));
     }
     return { flowM3h: Q_m3s * 3600, pumpPressurePa: dp };
   }
 
   if (mode === 'proportional-pressure') {
     const op = solvePropPressureOperatingPoint(
-      (gd.pumpMaxHead ?? 3) * 10000 * boost,
+      maxHead_m * 10000 * boost,
       ((gd.pumpMaxFlow ?? 1) / 3600) * boost,
-      R,
-      gd.pumpApplyCurveLimit ? (gd.pumpMaxHead ?? 0) : 0,
-      gd.pumpApplyCurveLimit ? (gd.pumpMaxPower ?? 0) : 0
+      R, 0, 0, env,
     );
     return { flowM3h: op.Q_m3s * 3600, pumpPressurePa: op.pumpPressure };
   }
@@ -638,8 +663,10 @@ export function solvePrimaryCircuit(
     mode, gd.maxPower, gd.maxPower, gd.minPower,
     gd.pumpMinFlow, gd.pumpMaxFlow, gd.pumpConstantFlow, secondaryFlowM3h
   )) * boost;
-  const Q_m3s = Math.max(0, flowM3h) / 3600;
-  return { flowM3h, pumpPressurePa: R * Q_m3s * Q_m3s };
+  // Mit Kennlinie: der vorgegebene Volumenstrom ist nur erreichbar, wenn die
+  // Förderhöhe reicht – sonst stellt sich der Schnittpunkt ein.
+  const op = capFlowByEnvelope(env, R, Math.max(0, flowM3h) / 3600);
+  return { flowM3h: op.Q_m3s * 3600, pumpPressurePa: op.pumpPressure };
 }
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -1086,11 +1113,13 @@ function solveCore(
   if (pump) {
     const pd = pump.data as PumpData;
     const envelopeEnabled = !!(pd.applyCurveLimit);
+    const env = envelopeEnabled ? pumpNodeEnvelope(pd) : undefined;
+    const pdMaxHead_m = effectiveMaxHead_m(pd.maxHead, pd.curvePoints, 6);
     if (pd.mode === 'constant-pressure') {
       const desiredP = pd.constantPressure;
       Q_total = Math.sqrt(Math.max(0, desiredP / R_system));
-      if (envelopeEnabled) {
-        const envP = pumpPhysicalMaxHead(pd.maxHead, pd.maxPower, Q_total * 3600);
+      if (env) {
+        const envP = env.headPa(Q_total * 3600);
         if (envP < desiredP) {
           const op = solvePumpOperatingPoint(pd, R_system);
           Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
@@ -1099,21 +1128,17 @@ function solveCore(
     } else if (pd.mode === 'constant-flow') {
       Q_total = pd.constantFlow / 3600;
       const desiredP = R_system * Q_total * Q_total;
-      if (envelopeEnabled) {
-        const envP = pumpPhysicalMaxHead(pd.maxHead, pd.maxPower, pd.constantFlow);
+      if (env) {
+        const envP = env.headPa(pd.constantFlow);
         if (envP < desiredP) {
           const op = solvePumpOperatingPoint(pd, R_system);
           Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
         } else { pumpPressure = desiredP; }
       } else { pumpPressure = desiredP; }
     } else if (pd.mode === 'proportional-pressure') {
-      const maxP = pd.maxHead * 10000;
+      const maxP = pdMaxHead_m * 10000;
       const Q_design = pd.constantFlow / 3600;
-      const op = solvePropPressureOperatingPoint(
-        maxP, Q_design, R_system,
-        envelopeEnabled ? pd.maxHead : 0,
-        envelopeEnabled ? pd.maxPower : 0
-      );
+      const op = solvePropPressureOperatingPoint(maxP, Q_design, R_system, 0, 0, env);
       Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
     } else {
       // efficiency-curve: curve IS the operating mode
@@ -1122,33 +1147,28 @@ function solveCore(
     }
   } else {
     // heat-generator as pump
-    const gd = generatorNode?.data as any;
+    const gd = generatorNode?.data as HeatGeneratorData | undefined;
     const pumpMode = gd?.pumpMode as string | undefined;
     const boost = 1 + Math.max(0, options?.generatorPumpBoostPercent ?? 0) / 100;
+    const env = generatorPumpEnvelope(gd);
+    const genMaxHead_m = effectiveMaxHead_m(gd?.pumpMaxHead, gd?.pumpCurvePoints, 3);
     if (pumpMode === 'constant-pressure') {
-      const pressurePa = ((gd?.pumpConstantPressure as number) ?? (gd?.pumpMaxHead as number ?? 3) * 10000) * boost;
+      const pressurePa = (gd?.pumpConstantPressure ?? genMaxHead_m * 10000) * boost;
       pumpPressure = pressurePa;
       Q_total = Math.sqrt(Math.max(0, pumpPressure / R_system));
-      if (gd?.pumpApplyCurveLimit && gd?.pumpMaxHead && gd?.pumpMaxPower) {
-        const envP = pumpPhysicalMaxHead(gd.pumpMaxHead as number, gd.pumpMaxPower as number, Q_total * 3600);
-        if (envP < pressurePa) {
-          Q_total = Math.sqrt(Math.max(0, envP / R_system));
-          pumpPressure = envP;
-        }
+      if (env && env.headPa(Q_total * 3600) < pressurePa) {
+        ({ Q_m3s: Q_total, pumpPressure } = intersectPumpEnvelope(env, R_system));
       }
     } else if (pumpMode === 'proportional-pressure') {
-      const maxP = ((gd?.pumpMaxHead as number) ?? 3) * 10000 * boost;
-      const Q_design = (((gd?.pumpMaxFlow as number) ?? 1) / 3600) * boost;
-      const op = solvePropPressureOperatingPoint(
-        maxP, Q_design, R_system,
-        gd?.pumpApplyCurveLimit ? (gd.pumpMaxHead as number) : 0,
-        gd?.pumpApplyCurveLimit ? (gd.pumpMaxPower as number) : 0
-      );
+      const maxP = genMaxHead_m * 10000 * boost;
+      const Q_design = ((gd?.pumpMaxFlow ?? 1) / 3600) * boost;
+      const op = solvePropPressureOperatingPoint(maxP, Q_design, R_system, 0, 0, env);
       Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
     } else {
-      const genDefaultFlow = (gd?.pumpConstantFlow as number) ?? 0.5;
-      Q_total = ((options?.generatorFlow ?? genDefaultFlow) * boost) / 3600;
-      pumpPressure = R_system * Q_total * Q_total;
+      // Volumenstrom-Vorgabe; mit Kennlinie nur, soweit die Förderhöhe reicht
+      const genDefaultFlow = gd?.pumpConstantFlow ?? 0.5;
+      const op = capFlowByEnvelope(env, R_system, ((options?.generatorFlow ?? genDefaultFlow) * boost) / 3600);
+      Q_total = op.Q_m3s; pumpPressure = op.pumpPressure;
     }
   }
 

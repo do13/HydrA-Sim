@@ -280,6 +280,8 @@ describe('Heat-generator as circuit pump (no separate pump node)', () => {
     gen.id = 'gen';
     (gen.data as any).pumpMode = 'constant';
     (gen.data as any).pumpConstantFlow = 0.5;
+    // ohne Kennlinienbegrenzung: der Volumenstrom wird unabhängig vom Druck erzwungen
+    (gen.data as any).pumpApplyCurveLimit = false;
 
     const rad = createDefaultNode('radiator', { x: 200, y: 0 });
     rad.id = 'rad';

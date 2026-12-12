@@ -1,6 +1,6 @@
 import { memo, startTransition, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer,
+  Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot, ResponsiveContainer,
   ComposedChart,
 } from 'recharts';
 import type {
@@ -15,6 +15,7 @@ import type {
   FlowBypassData,
   MixerData,
   RtbData,
+  PumpCurvePoint,
   GlobalParams,
   TeeData,
   GeneratorSensor,
@@ -42,6 +43,7 @@ import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
 import { DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN } from '../engine/bufferStorage';
 import { NumberInput } from './NumberInput';
+import { normalizePumpCurve, pumpEnvelope, PUMP_CURVE_PRESETS } from '../engine/pumpCurve';
 
 interface Props {
   selectedNode: HydraNode | null;
@@ -160,9 +162,13 @@ function SourcePanel({ data, onUpdate }: { data: SourceData; onUpdate: (p: Recor
 }
 
 function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<string, unknown>) => void }) {
+  const hasTable = !!normalizePumpCurve(data.curvePoints);
   const showCurveParams = data.mode === 'efficiency-curve'
     || data.mode === 'proportional-pressure'
-    || data.applyCurveLimit;
+    || data.applyCurveLimit
+    || hasTable;
+  const hyd = useHydraulics();
+  const operating = hyd && !hyd.error ? { flowM3h: hyd.totalFlowM3h, pressurePa: hyd.pumpPressurePa } : undefined;
   return (
     <>
       <Section title="Bezeichnung & Beschreibung">
@@ -199,12 +205,17 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
           </Field>
         )}
         {/* Pump curve parameters – used directly in efficiency-curve mode, as envelope otherwise */}
-        <Field label="Pumpenkurve – Max. Förderhöhe">
-          <NumInput value={data.maxHead ?? 6} onChange={v => onUpdate({ maxHead: v })} min={0.5} max={50} step={0.5} unit="m" />
-        </Field>
-        <Field label="Pumpenkurve – Max. Leistung">
-          <NumInput value={data.maxPower ?? 40} onChange={v => onUpdate({ maxPower: v })} min={1} max={5000} step={10} unit="W" />
-        </Field>
+        <PumpCurveEditor points={data.curvePoints} onChange={p => onUpdate({ curvePoints: p })} />
+        {!hasTable && (
+          <>
+            <Field label="Pumpenkurve – Max. Förderhöhe">
+              <NumInput value={data.maxHead ?? 6} onChange={v => onUpdate({ maxHead: v })} min={0.5} max={50} step={0.5} unit="m" />
+            </Field>
+            <Field label="Pumpenkurve – Max. Leistung">
+              <NumInput value={data.maxPower ?? 40} onChange={v => onUpdate({ maxPower: v })} min={1} max={5000} step={10} unit="W" />
+            </Field>
+          </>
+        )}
         {data.mode !== 'efficiency-curve' && (
           <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
             <input type="checkbox" checked={!!data.applyCurveLimit}
@@ -213,7 +224,7 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
           </label>
         )}
         {showCurveParams && (
-          <PumpCurveDiagram maxHead={data.maxHead ?? 6} maxPower={data.maxPower ?? 40} />
+          <PumpCurveDiagram maxHead={data.maxHead ?? 6} maxPower={data.maxPower ?? 40} curvePoints={data.curvePoints} operating={operating} />
         )}
       </Section>
     </>
@@ -231,39 +242,41 @@ function PumpPanel({ data, onUpdate }: { data: PumpData; onUpdate: (p: Record<st
  * Zeitleisten-Schieben) neu gezeichnet wird – nur wenn sich die Kennwerte
  * ändern. Recharts-Animationen sind abgeschaltet (siehe unten).
  */
-const PumpCurveDiagram = memo(function PumpCurveDiagram({ maxHead, maxPower }: { maxHead: number; maxPower: number }) {
-  const p_max_Pa = maxHead * 10000;
-  const Q_rated_m3s = maxPower / p_max_Pa;
-  const Q_rated_m3h = Q_rated_m3s * 3600;
-
-  // Generate curve points
-  const points = [];
-  const maxQm3h = Q_rated_m3h * 2.5; // Show up to 2.5× rated flow
-
-  for (let q = 0; q <= maxQm3h; q += maxQm3h / 20) {
-    const Q_m3s = q / 3600;
-    // Quadratic curve
-    const quadraticHead = p_max_Pa * Math.max(0, 1 - Math.pow(Q_m3s / Q_rated_m3s, 2));
-    // Power limit
-    const powerLimitHead = q > 0.0001 ? (maxPower / Q_m3s) : p_max_Pa;
-    // Effective head (minimum)
-    const effectiveHead = Math.min(quadraticHead, powerLimitHead);
-    const effectiveHeadM = effectiveHead / 10000;
-
-    points.push({
-      flowM3h: parseFloat(q.toFixed(2)),
-      headM: parseFloat(effectiveHeadM.toFixed(2)),
-    });
+const PumpCurveDiagram = memo(function PumpCurveDiagram({ maxHead, maxPower, curvePoints, operating }: {
+  maxHead: number;
+  maxPower: number;
+  curvePoints?: PumpCurvePoint[];
+  /** Betriebspunkt aus dem Abgleich (falls vorhanden). */
+  operating?: { flowM3h: number; pressurePa: number };
+}) {
+  const table = normalizePumpCurve(curvePoints);
+  const env = pumpEnvelope(maxHead, maxPower, table);
+  if (!env) return null;
+  const maxQ = Math.max(env.zeroFlowM3h * 1.05, operating ? operating.flowM3h * 1.1 : 0, 0.1);
+  const N = 40;
+  const points: { flowM3h: number; headM?: number; dataM?: number }[] = [];
+  for (let i = 0; i <= N; i++) {
+    const q = (maxQ * i) / N;
+    points.push({ flowM3h: parseFloat(q.toFixed(3)), headM: parseFloat((env.headPa(q) / 10000).toFixed(3)) });
   }
+  // Wertepaare als Punkte (an ihrer exakten Stelle einsortiert)
+  for (const p of table ?? []) {
+    points.push({ flowM3h: p.flowM3h, headM: p.headPa / 10000, dataM: p.headPa / 10000 });
+  }
+  points.sort((x, y) => x.flowM3h - y.flowM3h);
+  const Q_rated_m3h = maxPower / (maxHead * 10000) * 3600;
 
   return (
     <div className="mt-3 p-2 bg-gray-50 rounded border border-gray-200">
-      <div className="text-xs font-semibold text-gray-600 mb-2">Pumpenkennlinie</div>
+      <div className="text-xs font-semibold text-gray-600 mb-2">
+        Pumpenkennlinie {table ? '(Wertepaare)' : '(Näherung)'}
+      </div>
       <ResponsiveContainer width="100%" height={150}>
         <ComposedChart data={points} margin={{ top: 5, right: 20, left: 0, bottom: 30 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
           <XAxis
-            dataKey="flowM3h"
+            dataKey="flowM3h" type="number" domain={[0, maxQ]}
+            tickFormatter={(v: number) => v.toFixed(1)}
             label={{ value: 'Volumenstrom (m³/h)', offset: 0, position: 'bottom', fontSize: 11 }}
             tick={{ fontSize: 10 }}
           />
@@ -272,35 +285,175 @@ const PumpCurveDiagram = memo(function PumpCurveDiagram({ maxHead, maxPower }: {
             tick={{ fontSize: 10 }}
           />
           <Tooltip
-            formatter={(value: any) => (typeof value === 'number' ? value.toFixed(2) : '')}
-            labelFormatter={() => ''}
+            formatter={(value: unknown) => (typeof value === 'number' ? value.toFixed(2) : '')}
+            labelFormatter={(q: unknown) => (typeof q === 'number' ? `${q.toFixed(2)} m³/h` : '')}
             contentStyle={{ fontSize: 11, backgroundColor: '#fff9e6', border: '1px solid #ffd700' }}
           />
           <Line
-            type="monotone"
-            dataKey="headM"
-            stroke="#f59e0b"
-            dot={false}
-            strokeWidth={2}
-            name="Effektive Förderhöhe"
-            isAnimationActive={false}
+            type="linear" dataKey="headM" stroke="#f59e0b" dot={false} strokeWidth={2}
+            name="Förderhöhe" isAnimationActive={false} connectNulls
           />
-          <ReferenceLine
-            x={Q_rated_m3h}
-            stroke="#9ca3af"
-            strokeDasharray="4 4"
-            label={{ value: `Q_rated\n${Q_rated_m3h.toFixed(2)} m³/h`, position: 'top', fontSize: 9, fill: '#666' }}
-          />
+          {table && (
+            <Line
+              type="linear" dataKey="dataM" stroke="none" dot={{ r: 3, fill: '#b45309' }}
+              name="Wertepaar" isAnimationActive={false} legendType="none"
+            />
+          )}
+          {!table && (
+            <ReferenceLine
+              x={Q_rated_m3h}
+              stroke="#9ca3af"
+              strokeDasharray="4 4"
+              label={{ value: `Q_rated ${Q_rated_m3h.toFixed(2)} m³/h`, position: 'top', fontSize: 9, fill: '#666' }}
+            />
+          )}
+          {operating && operating.flowM3h > 0 && (
+            <ReferenceDot
+              x={operating.flowM3h} y={operating.pressurePa / 10000} r={5}
+              fill="#4f46e5" stroke="#fff"
+            />
+          )}
         </ComposedChart>
       </ResponsiveContainer>
       <div className="text-xs text-gray-600 mt-2 space-y-0.5">
-        <div>Max. Förderhöhe bei Q=0: <span className="font-semibold">{maxHead} m</span></div>
-        <div>Max. Leistung: <span className="font-semibold">{maxPower} W</span></div>
-        <div>Bemessungspunkt: <span className="font-semibold">{Q_rated_m3h.toFixed(2)} m³/h</span> bei max. Leistung</div>
+        <div>Förderhöhe bei Q=0: <span className="font-semibold">{(env.maxHeadPa / 10000).toFixed(2)} m</span>
+          {' '}· Kurvenende ≈ <span className="font-semibold">{env.zeroFlowM3h.toFixed(2)} m³/h</span></div>
+        {!table && (
+          <div>Max. Leistung: <span className="font-semibold">{maxPower} W</span> · Bemessungspunkt {Q_rated_m3h.toFixed(2)} m³/h</div>
+        )}
+        {operating && operating.flowM3h > 0 && (
+          <div className="text-indigo-700">
+            ● Betriebspunkt {operating.flowM3h.toFixed(3)} m³/h ({(operating.flowM3h / 0.06).toFixed(1)} l/min)
+            {' '}bei {(operating.pressurePa / 1000).toFixed(1)} kPa
+          </div>
+        )}
       </div>
     </div>
   );
 });
+
+type CurveUnits = 'm3h-m' | 'lmin-kpa';
+const CURVE_UNITS: Record<CurveUnits, { flow: string; head: string; toFlow: (v: number) => number; fromFlow: (q: number) => number; toHead: (v: number) => number; fromHead: (pa: number) => number }> = {
+  'm3h-m':    { flow: 'm³/h',  head: 'm',   toFlow: v => v,        fromFlow: q => q,        toHead: v => v * 10000, fromHead: pa => pa / 10000 },
+  'lmin-kpa': { flow: 'l/min', head: 'kPa', toFlow: v => v * 0.06, fromFlow: q => q / 0.06, toHead: v => v * 1000,  fromHead: pa => pa / 1000 },
+};
+
+/**
+ * Eingabe einer Herstellerkennlinie als Wertepaare (Volumenstrom, Förderhöhe).
+ * Ohne Wertepaare gilt die Näherung aus max. Förderhöhe und Leistung.
+ */
+function PumpCurveEditor({ points, onChange }: {
+  points: PumpCurvePoint[] | undefined;
+  onChange: (p: PumpCurvePoint[] | undefined) => void;
+}) {
+  const [units, setUnits] = useState<CurveUnits>('lmin-kpa');
+  const u = CURVE_UNITS[units];
+  const active = !!points;
+  const valid = !!normalizePumpCurve(points);
+  const fmt = (v: number) => Math.round(v * 1000) / 1000;
+  const setPoint = (i: number, patch: Partial<PumpCurvePoint>) =>
+    onChange(points!.map((p, j) => (j === i ? { ...p, ...patch } : p)));
+  return (
+    <div className="space-y-2">
+      <Field label="Kennlinie">
+        <select
+          className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+          value={active ? 'table' : 'approx'}
+          onChange={e => onChange(e.target.value === 'table'
+            ? (points ?? [{ flowM3h: 0, headPa: 60000 }, { flowM3h: 1, headPa: 40000 }, { flowM3h: 2, headPa: 0 }])
+            : undefined)}
+        >
+          <option value="approx">Näherung aus max. Förderhöhe und Leistung</option>
+          <option value="table">Herstellerkennlinie (Wertepaare)</option>
+        </select>
+      </Field>
+      {active && (
+        <>
+          <div className="flex gap-2 items-center">
+            <select
+              className="nodrag flex-1 min-w-0 w-0 border border-gray-300 rounded px-2 py-1 text-xs bg-white"
+              value=""
+              onChange={e => {
+                const preset = PUMP_CURVE_PRESETS.find(p => p.id === e.target.value);
+                if (preset) onChange(preset.points.map(p => ({ ...p })));
+              }}
+            >
+              <option value="">Vorlage laden …</option>
+              {PUMP_CURVE_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+            <select
+              className="nodrag shrink-0 border border-gray-300 rounded px-1 py-1 text-xs bg-white"
+              value={units}
+              onChange={e => setUnits(e.target.value as CurveUnits)}
+              title="Einheiten der Eingabe"
+            >
+              <option value="lmin-kpa">l/min · kPa</option>
+              <option value="m3h-m">m³/h · m</option>
+            </select>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-gray-500">
+                <th className="text-left font-normal">Volumenstrom [{u.flow}]</th>
+                <th className="text-left font-normal">Förderhöhe [{u.head}]</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {points!.map((p, i) => (
+                <tr key={i}>
+                  <td className="pr-1 py-0.5">
+                    <NumberInput
+                      className="nodrag w-full border border-gray-300 rounded px-1 py-0.5 text-xs tabular-nums"
+                      value={fmt(u.fromFlow(p.flowM3h))}
+                      onChange={v => setPoint(i, { flowM3h: u.toFlow(v) })}
+                      min={0} step={units === 'lmin-kpa' ? 1 : 0.05}
+                    />
+                  </td>
+                  <td className="pr-1 py-0.5">
+                    <NumberInput
+                      className="nodrag w-full border border-gray-300 rounded px-1 py-0.5 text-xs tabular-nums"
+                      value={fmt(u.fromHead(p.headPa))}
+                      onChange={v => setPoint(i, { headPa: u.toHead(v) })}
+                      min={0} step={units === 'lmin-kpa' ? 1 : 0.1}
+                    />
+                  </td>
+                  <td className="text-right">
+                    <button
+                      className="text-gray-400 hover:text-red-600 px-1 disabled:opacity-30"
+                      disabled={points!.length <= 2}
+                      title="Punkt entfernen"
+                      onClick={() => onChange(points!.filter((_, j) => j !== i))}
+                    >✕</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="flex justify-between items-center">
+            <button
+              className="text-xs text-blue-600 hover:underline disabled:opacity-40"
+              disabled={points!.length >= 12}
+              onClick={() => {
+                const last = points![points!.length - 1];
+                onChange([...points!, { flowM3h: last.flowM3h + (units === 'lmin-kpa' ? 0.3 : 0.5), headPa: Math.max(0, last.headPa * 0.5) }]);
+              }}
+            >+ Punkt</button>
+            <span className="text-[10px] text-gray-400">2 – 12 Punkte, linear interpoliert</span>
+          </div>
+          {!valid && <p className="text-xs text-red-600">Mindestens zwei gültige Punkte nötig – bis dahin gilt die Näherung.</p>}
+          <p className="text-[10px] text-gray-400">
+            Vor dem ersten Punkt gilt dessen Förderhöhe; hinter dem letzten wird das letzte
+            Segment bis 0 verlängert. Steigende Werte werden auf den Vorgänger begrenzt.
+          </p>
+          {PUMP_CURVE_PRESETS.filter(p => JSON.stringify(p.points) === JSON.stringify(points)).map(p => (
+            <p key={p.id} className="text-[10px] text-gray-500">Quelle: {p.source}</p>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
 
 /**
  * Montiert ein teures Diagramm erst **nach** dem ersten Paint und mit niedriger
@@ -1216,6 +1369,52 @@ function DefrostTable({ events, onChange }: {
   );
 }
 
+/**
+ * Kennlinie der integrierten Erzeugerpumpe. Gilt in allen Betriebsarten als
+ * Grenze, sobald aktiviert: auch eine Volumenstrom-Vorgabe ist nur erreichbar,
+ * soweit die Förderhöhe reicht.
+ */
+function GeneratorPumpCurve({ data, onUpdate }: { data: HeatGeneratorData; onUpdate: (p: Record<string, unknown>) => void }) {
+  const hasTable = !!normalizePumpCurve(data.pumpCurvePoints);
+  const hyd = useHydraulics();
+  const operating = hyd && !hyd.error
+    ? (hyd.primaryFlowM3h !== undefined && hyd.primaryPumpPressurePa !== undefined
+      ? { flowM3h: hyd.primaryFlowM3h, pressurePa: hyd.primaryPumpPressurePa }
+      : { flowM3h: hyd.totalFlowM3h, pressurePa: hyd.pumpPressurePa })
+    : undefined;
+  return (
+    <>
+      <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
+        <input type="checkbox" checked={!!(data.pumpApplyCurveLimit)}
+          onChange={e => onUpdate({ pumpApplyCurveLimit: e.target.checked })} />
+        Pumpenkennlinie begrenzt die Betriebsart
+      </label>
+      <PumpCurveEditor points={data.pumpCurvePoints} onChange={p => onUpdate({ pumpCurvePoints: p })} />
+      {!hasTable && (
+        <>
+          <Field label="Max. Förderhöhe (Pumpenkurve)">
+            <NumInput value={data.pumpMaxHead ?? 3} onChange={v => onUpdate({ pumpMaxHead: v })} min={0.5} max={50} step={0.5} unit="m" />
+          </Field>
+          <Field label="Max. Leistung (Pumpenkurve)">
+            <NumInput value={data.pumpMaxPower ?? 200} onChange={v => onUpdate({ pumpMaxPower: v })} min={1} max={5000} step={10} unit="W" />
+          </Field>
+        </>
+      )}
+      {(data.pumpApplyCurveLimit || hasTable) && (
+        <DeferredChartMount height={230}>
+          <PumpCurveDiagram
+            maxHead={data.pumpMaxHead ?? 3} maxPower={data.pumpMaxPower ?? 200}
+            curvePoints={data.pumpCurvePoints} operating={data.pumpApplyCurveLimit ? operating : undefined}
+          />
+        </DeferredChartMount>
+      )}
+      {hasTable && !data.pumpApplyCurveLimit && (
+        <p className="text-xs text-amber-600">Kennlinie hinterlegt, aber nicht aktiv – Häkchen oben setzen.</p>
+      )}
+    </>
+  );
+}
+
 function HeatGeneratorPanel({
   nodeId, data, onUpdate, allNodes,
 }: { nodeId: string; data: HeatGeneratorData; onUpdate: (p: Record<string, unknown>) => void; allNodes: HydraNode[] }) {
@@ -1320,21 +1519,7 @@ function HeatGeneratorPanel({
               onChange={v => onUpdate({ pumpConstantPressure: mbarToPa(v) })} min={5} max={2000} step={5} unit={MBAR} />
           </Field>
         )}
-        {(data.pumpMode === 'proportional-pressure' || data.pumpMode === 'constant-pressure') && (
-          <>
-            <Field label="Max. Förderhöhe (Pumpenkurve)">
-              <NumInput value={(data.pumpMaxHead as number) ?? 3} onChange={v => onUpdate({ pumpMaxHead: v })} min={0.5} max={50} step={0.5} unit="m" />
-            </Field>
-            <Field label="Max. Leistung (Pumpenkurve)">
-              <NumInput value={(data.pumpMaxPower as number) ?? 200} onChange={v => onUpdate({ pumpMaxPower: v })} min={1} max={5000} step={10} unit="W" />
-            </Field>
-            <label className="flex items-center gap-2 text-xs text-gray-600 cursor-pointer">
-              <input type="checkbox" checked={!!(data.pumpApplyCurveLimit)}
-                onChange={e => onUpdate({ pumpApplyCurveLimit: e.target.checked })} />
-              Pumpenkurve als Envelope aktivieren
-            </label>
-          </>
-        )}
+        <GeneratorPumpCurve data={data} onUpdate={onUpdate} />
         {data.pumpMode === 'proportional-pressure' && (
           <Field label="Auslegungsvolumenstrom">
             <NumInput value={data.pumpMaxFlow} onChange={v => onUpdate({ pumpMaxFlow: v })} min={0.05} max={10} step={0.05} unit="m³/h" />
