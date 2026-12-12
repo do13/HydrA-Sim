@@ -3,9 +3,10 @@
  *
  * - **Oventrop A**: Ventil ohne Voreinstellung (eine einzige Stufe)
  * - **Danfoss RA-N**: 8 Voreinstellstufen
- * - **Danfoss RA-DV**: Kombination aus Differenzdruckregler (100 mbar) und
- *   RA-N-Kurve (kopiert!) und einem kV-Wert 1,3 **vor dem Regler** (Druckverlust
- *   des Reglers selbst)
+ * - **Danfoss RA-DV**: Differenzdruckregler (50 mbar über dem Einsatz) mit
+ *   eigenen Kurven nach Danfoss-Datenblatt (01/2026) und einem kV-Wert 0,6
+ *   **vor dem Regler** (Druckverlust des Reglers selbst) – zusammen 0,1 bar
+ *   Mindestdifferenzdruck bei 135 l/h
  *
  * Der RA-DV ist der einzige „dynamische" Typ: der Regler hält einen festen
  * Differenzdruck über dem Ventileinsatz, der Volumenstrom ist dadurch nach oben
@@ -103,117 +104,131 @@ describe('Ventildatenbank – Danfoss RA-N', () => {
 });
 
 describe('Ventildatenbank – Danfoss RA-DV', () => {
-  it('ist ein dynamisches Ventil mit Differenzdruckregler 100 mbar', () => {
+  // Danfoss-Datenblatt „Dynamic Valve™ RA-DV" (AI125086402935de, 01/2026):
+  // max. Durchfluss [l/h] je Voreinstellung 1 … 7, N bei 0,1 bar
+  const DS_FULL = [10, 15, 20, 35, 50, 80, 100, 135];   // voller Hub (TWA)
+  const DS_XP1 = [10, 14, 19, 31, 40, 50, 57, 65];       // React, Xp 1 K
+  const DS_XP2 = [10, 15, 20, 35, 49, 74, 85, 110];      // React, Xp 2 K
+  const REG_BAR = 0.05;                                   // Regeldruck über dem Einsatz
+  const UP_KV = 0.6;                                      // Element vor dem Regler
+  /** Durchfluss [l/h], den der Regler bei kV_Einsatz freigibt. */
+  const capLh = (kvInsert: number) => kvInsert * Math.sqrt(REG_BAR) * 1000;
+
+  it('ist ein dynamisches Ventil mit Differenzdruckregler 50 mbar und kV 0,6 davor', () => {
     expect(RA_DV.presetCount).toBe(8);
-    expect(RA_DV.regulatedDpPa).toBe(10000); // 100 mbar
-    expect(RA_DV.upstreamKvs).toEqual([1.3]);
+    expect(RA_DV.regulatedDpPa).toBe(5000); // 50 mbar
+    expect(RA_DV.upstreamKvs).toEqual([UP_KV]);
   });
 
-  it('führt die RA-N-Kurven als eigene Kopie (nicht als Referenz)', () => {
-    expect(RA_DV.curves).not.toBe(RA_N.curves);
-    RA_N.curves.forEach((c, i) => {
-      expect(RA_DV.curves[i].deviationK).toBe(c.deviationK);
-      expect(RA_DV.curves[i].kvs).not.toBe(c.kvs); // eigene Array-Instanz
-      expect(RA_DV.curves[i].kvs).toEqual(c.kvs);  // gleiche Werte
+  it('braucht bei Voreinstellung N und 135 l/h die 0,1 bar Mindestdifferenzdruck des Datenblatts', () => {
+    const required = valveRequiredUpstreamPressurePa(RA_DV, 8, 4)!;
+    expect(valveRegulatedFlowM3h(RA_DV, 8, 4)! * 1000).toBeCloseTo(135, -1);
+    expect(required / 1e5).toBeGreaterThan(0.095);
+    expect(required / 1e5).toBeLessThan(0.105);
+  });
+
+  it('gibt je Voreinstellung genau die Datenblatt-Durchflüsse frei (React-Fühler, voller Hub)', () => {
+    RA_DV.curves.forEach(c => {
+      const ds = c.deviationK === 1 ? DS_XP1 : DS_XP2;
+      c.kvs.forEach((kv, i) => expect(capLh(kv)).toBeCloseTo(ds[i], 9));
     });
-    expect(RA_DV.fullOpenKvs).not.toBe(RA_N.fullOpenKvs);
-    expect(RA_DV.fullOpenKvs).toEqual(RA_N.fullOpenKvs);
+    RA_DV.fullOpenKvs.forEach((kv, i) => expect(capLh(kv!)).toBeCloseTo(DS_FULL[i], 9));
+    // Über die Reglergrenze ausgedrückt (l/h)
+    for (const p of valvePresets(RA_DV)) {
+      expect(valveRegulatedFlowM3h(RA_DV, p, 1)! * 1000).toBeCloseTo(DS_XP1[p - 1], 9);
+      expect(valveRegulatedFlowM3h(RA_DV, p, 2)! * 1000).toBeCloseTo(DS_XP2[p - 1], 9);
+      expect(valveRegulatedFlowM3h(RA_DV, p, 4)! * 1000).toBeCloseTo(DS_FULL[p - 1], 9);
+    }
   });
 
-  it('beschreibt mit kV 1,3 den Druckverlust des Reglers (Element vor dem Regler)', () => {
-    // Der wirksame kV-Wert des Ventils ist die Reihenschaltung aus Einsatz und
-    // vorgeschaltetem Element – das gilt, solange der Regler nicht regeln kann.
-    for (const p of valvePresets(RA_DV)) {
-      for (const dev of [1, 2, 4]) {
-        const insert = valveKvsAt(RA_N, p, dev);
-        expect(valveKvsAt(RA_DV, p, dev)).toBeCloseTo(seriesKv(insert, [1.3]), 9);
-        expect(valveKvsAt(RA_DV, p, dev)).toBeLessThan(valveKvsAt(RA_N, p, dev));
+  it('hat eigene Kurven, unabhängig vom RA-N', () => {
+    expect(RA_DV.curves).not.toBe(RA_N.curves);
+    expect(RA_DV.curves[0].kvs).not.toEqual(RA_N.curves[0].kvs);
+    expect(RA_DV.fullOpenKvs).not.toBe(RA_N.fullOpenKvs);
+  });
+
+  it('ist monoton in Voreinstellung und Regelabweichung', () => {
+    for (const dev of [1, 2, 3, 4]) {
+      for (let p = 2; p <= 8; p++) {
+        expect(valveKvsAt(RA_DV, p, dev)).toBeGreaterThanOrEqual(valveKvsAt(RA_DV, p - 1, dev));
       }
     }
-    expect(valveKvsAt(RA_DV, 8, 2)).toBeCloseTo(seriesKv(0.73, [1.3]), 9);
-    expect(valveFullOpenKvs(RA_DV, 8)).toBeCloseTo(seriesKv(0.90, [1.3]), 9);
+    for (const p of valvePresets(RA_DV)) {
+      expect(valveKvsAt(RA_DV, p, 2)).toBeGreaterThanOrEqual(valveKvsAt(RA_DV, p, 1));
+      expect(valveFullOpenKvs(RA_DV, p)).toBeGreaterThanOrEqual(valveKvsAt(RA_DV, p, 2));
+    }
+  });
+
+  it('beschreibt mit kV 0,6 den Druckverlust des Reglers (Element vor dem Regler)', () => {
+    // Wirksamer kV-Wert = Reihenschaltung aus Einsatz und vorgeschaltetem Element
+    // (gilt, solange der Regler nicht regeln kann).
+    RA_DV.curves.forEach(c => {
+      c.kvs.forEach((kv, i) => {
+        expect(valveKvsAt(RA_DV, i + 1, c.deviationK)).toBeCloseTo(seriesKv(kv, [UP_KV]), 9);
+        expect(valveKvsAt(RA_DV, i + 1, c.deviationK)).toBeLessThan(kv);
+      });
+    });
+    expect(valveFullOpenKvs(RA_DV, 8)).toBeCloseTo(seriesKv(0.135 / Math.sqrt(REG_BAR), [UP_KV]), 9);
     expect(RA_N.upstreamKvs).toBeUndefined();
   });
 
   it('fordert bei großen Volumenströmen einen höheren Vordruck', () => {
-    // Δp_vor = (V̇/kV_vor)² · 1 bar; nötig = Regeldruck (100 mbar) + Verlust vor dem Regler
-    const loss = (flow: number) => 1e5 * Math.pow(flow / 1.3, 2);
-    expect(valveUpstreamLossPa(RA_DV, 0.231)).toBeCloseTo(loss(0.231), 6);
+    // Δp_vor = (V̇/kV_vor)² · 1 bar; nötig = Regeldruck (50 mbar) + Verlust vor dem Regler
+    const loss = (flow: number) => 1e5 * Math.pow(flow / UP_KV, 2);
+    expect(valveUpstreamLossPa(RA_DV, 0.11)).toBeCloseTo(loss(0.11), 6);
     expect(valveUpstreamLossPa(RA_DV, 0)).toBe(0);
-    expect(valveUpstreamLossPa(RA_N, 0.231)).toBe(0); // kein Regler
+    expect(valveUpstreamLossPa(RA_N, 0.11)).toBe(0); // kein Regler
 
-    // An der Reglergrenze (0,231 m³/h) sind das rund 32 mbar – das Ventil
-    // braucht also ~132 mbar Vordruck, nicht nur die 100 mbar des Reglers.
     const required = valveRequiredUpstreamPressurePa(RA_DV, 8, 2)!;
-    expect(required).toBeCloseTo(10000 + loss(0.73 * Math.sqrt(0.1)), 6);
-    expect(required / 100).toBeGreaterThan(130);
-    expect(required / 100).toBeLessThan(135);
+    expect(required).toBeCloseTo(5000 + loss(0.110), 6); // 110 l/h bei 2 K
     expect(valveRequiredUpstreamPressurePa(RA_N, 8, 2)).toBeUndefined();
 
     // Der Verlust wächst quadratisch mit dem Volumenstrom
-    expect(valveRequiredUpstreamPressurePa(RA_DV, 8, 2, 0.462)! - 10000)
-      .toBeCloseTo(4 * loss(0.231), 3);
+    expect(valveRequiredUpstreamPressurePa(RA_DV, 8, 2, 0.22)! - 5000).toBeCloseTo(4 * loss(0.11), 3);
   });
 
   it('die Durchflussbegrenzung entspricht genau der Vordruck-Anforderung', () => {
-    // Beide Schreibweisen sind gleich: „Q ≤ Reglergrenze" und „Δp ≥ Regeldruck
-    // + Verlust vor dem Regler bei diesem Q".
     const cap = valveRegulatedFlowM3h(RA_DV, 8, 2)!;
     const required = valveRequiredUpstreamPressurePa(RA_DV, 8, 2)!;
     expect(valveDesignFlowM3h(RA_DV, 8, 2, required)).toBeCloseTo(cap, 6);
-    // Reihenschaltung aus Einsatz und vorgeschaltetem Element bei genau diesem Druck
     expect(valveKvsAt(RA_DV, 8, 2) * Math.sqrt(required / 1e5)).toBeCloseTo(cap, 6);
-    // Ein wenig darunter reicht es nicht mehr (Regler öffnet)
     expect(valveDesignFlowM3h(RA_DV, 8, 2, 0.99 * required)).toBeLessThan(cap);
-    // Ein wenig darüber ist die Grenze erreicht und bleibt konstant
     expect(valveDesignFlowM3h(RA_DV, 8, 2, 1.5 * required)).toBeCloseTo(cap, 6);
   });
 
   it('begrenzt den Volumenstrom auf kV_Einsatz · √(Δp_reg/1 bar)', () => {
-    // 100 mbar = 0,1 bar → √0,1 = 0,3162
-    expect(valveRegulatedFlowM3h(RA_DV, 8, 2)).toBeCloseTo(0.73 * Math.sqrt(0.1), 9);
-    expect(valveRegulatedFlowM3h(RA_DV, 8, 2)).toBeCloseTo(0.2308, 4);
-    // 1 K: deutlich weniger
-    expect(valveRegulatedFlowM3h(RA_DV, 8, 1)).toBeCloseTo(0.43 * Math.sqrt(0.1), 9);
-    // vollständig geöffnet: der Einsatz gibt den maximalen Querschnitt frei
-    expect(valveRegulatedFlowM3h(RA_DV, 8, 4)).toBeCloseTo(0.90 * Math.sqrt(0.1), 9);
-    // geschlossen → kein Durchfluss
+    // 50 mbar = 0,05 bar
+    const kvInsert82 = RA_DV.curves[1].kvs[7];
+    expect(valveRegulatedFlowM3h(RA_DV, 8, 2)).toBeCloseTo(kvInsert82 * Math.sqrt(REG_BAR), 9);
+    expect(valveRegulatedFlowM3h(RA_DV, 8, 2)).toBeCloseTo(0.110, 9);  // Datenblatt: 110 l/h
+    expect(valveRegulatedFlowM3h(RA_DV, 8, 1)).toBeCloseTo(0.065, 9);  // 65 l/h
+    expect(valveRegulatedFlowM3h(RA_DV, 8, 4)).toBeCloseTo(0.135, 9);  // 135 l/h
+    expect(valveRegulatedFlowM3h(RA_DV, 4, 4)).toBeCloseTo(0.035, 9);  // 35 l/h
     expect(valveRegulatedFlowM3h(RA_DV, 8, 0)).toBe(0);
-    // Ventile ohne Regler haben keine Begrenzung
     expect(valveRegulatedFlowM3h(RA_N, 8, 2)).toBeUndefined();
     expect(valveRegulatedFlowM3h(OVENTROP, 1, 2)).toBeUndefined();
   });
 
   it('begrenzt den Durchfluss nur, solange der Vordruck reicht', () => {
     const cap = valveRegulatedFlowM3h(RA_DV, 8, 2)!;
-    // Deutlich über dem Regeldruck greift die Begrenzung …
     expect(valveDesignFlowM3h(RA_DV, 8, 2, 40000)).toBeCloseTo(cap, 9);
-    // … bei genau dem Regeldruck noch nicht: das vorgeschaltete Element braucht
-    // selbst Druck, der Regler bekommt seine 100 mbar nicht mehr zusammen.
-    expect(valveDesignFlowM3h(RA_DV, 8, 2, 10000))
-      .toBeCloseTo(valveKvsAt(RA_DV, 8, 2) * Math.sqrt(0.1), 9);
-    // unter dem Regeldruck regelt nichts mehr → reine Reihenschaltung
+    // bei genau dem Regeldruck noch nicht: das vorgeschaltete Element braucht selbst Druck
+    expect(valveDesignFlowM3h(RA_DV, 8, 2, 5000))
+      .toBeCloseTo(valveKvsAt(RA_DV, 8, 2) * Math.sqrt(REG_BAR), 9);
     const low = valveDesignFlowM3h(RA_DV, 8, 2, 2000);
     expect(low).toBeLessThan(cap);
     expect(low).toBeCloseTo(valveKvsAt(RA_DV, 8, 2) * Math.sqrt(2000 / 1e5), 9);
-    // ohne Regler bleibt es die reine kV-Kennlinie
     expect(valveDesignFlowM3h(RA_N, 8, 2, 40000)).toBeCloseTo(valveKvsAt(RA_N, 8, 2) * Math.sqrt(0.4), 9);
   });
 
   it('legt die Voreinstellung nach dem freigegebenen Volumenstrom aus', () => {
     const dp = 15000;
-    const requiredKv = 0.4;
+    const requiredKv = 0.15;
     const requiredFlow = requiredKv * Math.sqrt(dp / 1e5);
-
-    // Der Regler gibt nur k_V(Einsatz) · √0,1 frei – das ist maßgebend, nicht
-    // der kV-Wert der Reihenschaltung.
+    // Der Regler gibt nur k_V(Einsatz) · √0,05 frei – das ist maßgebend
     const preset = designValvePreset(RA_DV, requiredKv, 2, dp);
-    expect(preset).toBeGreaterThan(designValvePreset(RA_N, requiredKv, 2, dp));
     expect(valveRegulatedFlowM3h(RA_DV, preset, 2)!).toBeGreaterThanOrEqual(requiredFlow);
     expect(valveRegulatedFlowM3h(RA_DV, preset - 1, 2)!).toBeLessThan(requiredFlow);
-
-    // Gegenprobe: ohne den Regler würde eine kleinere Stufe genügen
-    expect(valveKvsAt(RA_N, preset - 1, 2)).toBeGreaterThan(requiredKv);
   });
 });
 
@@ -289,8 +304,8 @@ describe('Engine – Ventil mit Differenzdruckregler', () => {
   it('meldet die Reglergrenze der Heizkörperdaten', () => {
     const { rad } = singleCircuit(25000);
     const d = rad.data as RadiatorData;
-    expect(radiatorRegulatedFlow(d, 15)).toBeCloseTo(0.90 * Math.sqrt(0.1), 9); // ΔT = 5 K → voll offen
-    expect(radiatorRegulatedFlow(d, 19)).toBeCloseTo(0.43 * Math.sqrt(0.1), 9); // ΔT = 1 K
+    expect(radiatorRegulatedFlow(d, 15)).toBeCloseTo(0.135, 9); // ΔT = 5 K → voll offen (135 l/h)
+    expect(radiatorRegulatedFlow(d, 19)).toBeCloseTo(0.065, 9); // ΔT = 1 K (65 l/h)
     expect(radiatorRegulatedFlow(d, 21)).toBe(0);                               // Raum zu warm → zu
     // Heizkörper ohne Regler: keine Begrenzung
     const { rad: radN } = singleCircuit(25000, { valveType: RA_N.id });
@@ -329,7 +344,7 @@ describe('Engine – Ventil mit Differenzdruckregler', () => {
     const { nodes, edges, rad } = singleCircuit(25000, { roomStartTemp: 18 });
     const d = rad.data as RadiatorData;
     const flow = solve(nodes, edges).radiatorFlows[0];
-    // Der verfügbare Druck ist deutlich größer als der Regeldruck (100 mbar) …
+    // Der verfügbare Druck ist deutlich größer als der Regeldruck (50 mbar) …
     expect(flow.availablePressurePa).toBeGreaterThan(10000);
     // … der Zweig führt aber genau die Reglermenge – der Rest wird im Regler
     // abgebaut (Massenbilanz des übrigen Netzes bleibt damit stimmig).
@@ -347,7 +362,7 @@ describe('Engine – Ventil mit Differenzdruckregler', () => {
     expect(h.error).toBeUndefined();
     const r1 = h.radiatorFlows.find(f => f.nodeId === 'rad1')!;
     const r2 = h.radiatorFlows.find(f => f.nodeId === 'rad2')!;
-    expect(r1.flowM3h).toBeCloseTo(0.73 * Math.sqrt(0.1), 6); // Reglergrenze
+    expect(r1.flowM3h).toBeCloseTo(0.110, 6); // Reglergrenze 2 K: 110 l/h
     expect(h.totalFlowM3h).toBeCloseTo(r1.flowM3h + r2.flowM3h, 6);
     expect(h.totalFlowM3h).toBeCloseTo(
       (h.edgeFlows.get('e2') ?? 0), 6);

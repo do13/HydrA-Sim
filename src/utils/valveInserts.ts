@@ -139,34 +139,52 @@ const DANFOSS_RA_N: ValveInsert = {
 };
 
 /**
- * Danfoss RA-DV („dynamisches" Ventil) – Kombination aus
- * Differenzdruckregler (100 mbar) und einem RA-N.
+ * Danfoss RA-DV („Dynamic Valve") – voreinstellbares Ventil mit eingebautem
+ * Differenzdruckregler.
  *
- * Die RA-N-Kurven sind hier **kopiert**, nicht referenziert: Der RA-DV lässt
- * sich damit unabhängig vom RA-N ändern.
+ * Quelle: Danfoss Datenblatt „Dynamic Valve™ RA-DV" (AI125086402935de,
+ * Ausgabe 01/2026), Technische Daten: Min./max. Differenzdruck 0,1 / 0,6 bar;
+ * max. Durchfluss je Voreinstellung 1 … 7, N bei 0,1 bar:
  *
- * Vor dem Differenzdruckregler sitzt ein weiteres Element mit kV 1,3. Es liegt
- * **vor** dem Regler und beschreibt dessen eigenen, volumenstromabhängigen
- * Druckverlust: Bei großen Volumenströmen braucht das Ventil entsprechend mehr
- * Vordruck, damit der Regler seine 100 mbar halten kann. Die Durchflussgrenze
- * selbst hängt nur am Ventileinsatz (`regulatedDpPa`).
+ *     voller Hub (TWA)     10  15  20  35  50  80  100  135 l/h
+ *     React, Xp 1 K        10  14  19  31  40  50   57   65 l/h
+ *     React, Xp 2 K        10  15  20  35  49  74   85  110 l/h
+ *
+ * Modell: Der Regler hält **50 mbar** über dem Ventileinsatz; davor liegt sein
+ * eigener, volumenstromabhängiger Druckverlust als Element mit **kV 0,6**.
+ * Zusammen braucht das Ventil bei Voreinstellung N und 135 l/h genau die
+ * 0,1 bar Mindestdifferenzdruck aus dem Datenblatt
+ * (0,05 bar + (0,135/0,6)² bar ≈ 0,1 bar).
+ *
+ * Die kV-Werte des Einsatzes folgen exakt aus den Datenblatt-Durchflüssen
+ * bei 50 mbar: kV = V̇ / √0,05 bar. Damit gibt der Regler je Voreinstellung
+ * genau den Datenblattwert frei. Kurven: React-Fühler Xp 1 K / 2 K;
+ * voll offen (4 K): voller Hub (TWA).
  */
-const RA_DV_CURVES: ValveInsertCurve[] = [
-  { deviationK: 1, kvs: [0.04, 0.06, 0.09, 0.14, 0.18, 0.22, 0.26, 0.3] },
-  { deviationK: 2, kvs: [0.04, 0.07, 0.10, 0.16, 0.22, 0.34, 0.38, 0.5] },
-];
+const RA_DV_REGULATED_DP_PA = 5000;
+const RA_DV_FLOW_LH = {
+  xp1:  [10, 14, 19, 31, 40, 50, 57, 65],
+  xp2:  [10, 15, 20, 35, 49, 74, 85, 110],
+  full: [10, 15, 20, 35, 50, 80, 100, 135],
+};
+/** kV des Einsatzes [m³/h], bei dem der Regler (Δp über dem Einsatz) den Durchfluss [l/h] freigibt. */
+const kvAtRegulatedDp = (flowLh: number) => flowLh / 1000 / Math.sqrt(RA_DV_REGULATED_DP_PA / 1e5);
 
-const RA_DV_FULL_OPEN: (number | null)[] = [null, null, null, null, null, null, null, 0.6];
+const RA_DV_CURVES: ValveInsertCurve[] = [
+  { deviationK: 1, kvs: RA_DV_FLOW_LH.xp1.map(kvAtRegulatedDp) },
+  { deviationK: 2, kvs: RA_DV_FLOW_LH.xp2.map(kvAtRegulatedDp) },
+];
+const RA_DV_FULL_OPEN: (number | null)[] = RA_DV_FLOW_LH.full.map(kvAtRegulatedDp);
 const DANFOSS_RA_DV: ValveInsert = {
   id: 'DanfossRADV',
   name: 'Danfoss RA-DV',
-  description: 'Differenzdruckregler 50 mbar + RA-N-Kurve (kopiert) + kV 1 vor dem Regler',
+  description: 'Differenzdruckregler 50 mbar + kV 0,6 vor dem Regler (min. 0,1 bar), 10 – 135 l/h (Danfoss-Datenblatt 01/2026)',
   presetCount: 8,
   curves: RA_DV_CURVES,
   fullOpenDeviationK: 4,
   fullOpenKvs: [...RA_DV_FULL_OPEN],
   upstreamKvs: [0.6],
-  regulatedDpPa: 5000, // 100 mbar
+  regulatedDpPa: RA_DV_REGULATED_DP_PA, // 50 mbar über dem Einsatz
 };
 
 /** Alle bekannten Ventileinsätze. */
