@@ -1,1 +1,19 @@
 @import "tailwindcss";
+
+/* ── Druckansicht (PrintReport) ─────────────────────────────────────────── */
+@page { size: A4 portrait; margin: 12mm; }
+@page landscape { size: A4 landscape; margin: 10mm; }
+
+@media print {
+  /* Nur die Druckansicht drucken */
+  body > *:not(.print-root) { display: none !important; }
+  html, body { height: auto !important; overflow: visible !important; background: #fff !important; }
+  .print-root { position: static !important; inset: auto !important; overflow: visible !important; }
+  .no-print { display: none !important; }
+  .print-page { width: auto !important; }
+  .print-landscape { page: landscape; break-before: page; width: auto !important; }
+  .print-root input, .print-root textarea { border: none !important; }
+  .print-root input::placeholder, .print-root textarea::placeholder { color: transparent; }
+  tr, .break-inside-avoid { break-inside: avoid; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

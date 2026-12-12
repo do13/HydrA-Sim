@@ -34,6 +34,7 @@ import { TopologyContext } from './context/TopologyContext';import { solveHydrau
 import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
 import { designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
+import { PrintReport } from './components/PrintReport';
 import type { RadiatorFlow, MixerResult } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
 import type { NetworkExport } from './utils/export';
@@ -107,6 +108,7 @@ function FlowApp() {
   const [showStorageModal, setShowStorageModal] = useState(false);
   // Projektname: Titelleiste + Projektdatei
   const [projectName, setProjectName] = useState(initialProjectName);
+  const [showPrint, setShowPrint] = useState(false);
   useEffect(() => {
     document.title = projectName.trim() ? `${projectName} – HydrA-Sim` : 'HydrA-Sim';
   }, [projectName]);
@@ -544,6 +546,13 @@ function FlowApp() {
               ⚖ Abgleich
             </button>
             <button
+              className="bg-slate-600 hover:bg-slate-500 text-white font-semibold px-3 py-1.5 rounded-lg text-sm transition-colors"
+              onClick={() => setShowPrint(true)}
+              title="Nachweis des hydraulischen Abgleichs drucken oder als PDF speichern (optional mit Hydraulikschema)"
+            >
+              🖨 Bericht
+            </button>
+            <button
               disabled={simRunning}
               className="bg-green-500 hover:bg-green-400 disabled:opacity-60 text-white font-semibold px-3 py-1.5 rounded-lg text-sm transition-colors"
               onClick={handleRunSimulation}
@@ -692,6 +701,16 @@ function FlowApp() {
             edges={edges}
             globalParams={globalParams}
             onClose={() => setShowHydraulicsReport(false)}
+          />
+        )}
+        {showPrint && (
+          <PrintReport
+            nodes={nodes}
+            edges={edges}
+            globalParams={globalParams}
+            projectName={projectName}
+            onUpdateMeta={reportMeta => setGlobalParams(prev => ({ ...prev, reportMeta }))}
+            onClose={() => setShowPrint(false)}
           />
         )}
         {simResult && (

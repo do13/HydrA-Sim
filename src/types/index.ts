@@ -437,6 +437,20 @@ export interface GlobalParams {
   kvsDesignDeviationK?: number;
   externalHeatSources: ExternalHeatSource[];
   kvsSnapshots?: KvsSnapshot[];
+  /** Angaben für den gedruckten Abgleich-Nachweis. */
+  reportMeta?: ReportMeta;
+}
+
+/** Kopfdaten und Optionen des Druckberichts (werden mit dem Projekt gespeichert). */
+export interface ReportMeta {
+  /** Objekt / Adresse */
+  object?: string;
+  /** Bearbeiter / Fachbetrieb */
+  author?: string;
+  /** Freitext-Bemerkungen */
+  notes?: string;
+  /** Hydraulikschema mitdrucken (Standard: ja). */
+  includeSchematic?: boolean;
 }
 
 let _idCounter = Date.now();
