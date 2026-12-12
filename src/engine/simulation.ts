@@ -1,5 +1,10 @@
-import { solveHydraulics, radiatorValveOpening } from './hydraulics';
-import { computeRadiatorHeat, getExternalHeatPowerAtTime } from './thermodynamics';
+import {
+  solveHydraulics, rtbOf, rtbOpening, solveRtbPosition, emitterSeriesR, radiatorValveOpening, valveControlOf, idealMixerFraction,
+  DEFAULT_THERMOSTAT_HYSTERESIS_K, DEFAULT_ACTUATOR_RUN_TIME_S, type MixerState,
+} from './hydraulics';
+import { getExternalHeatPowerAtTime } from './thermodynamics';
+import { computeEmitterHeat } from './emitter';
+import { floorParams, floorPartOf } from './floorHeating';
 import { discoverTopology } from './topology';
 import {
   stepBuffer, generatorOutletTemp,
@@ -9,7 +14,7 @@ import {
 } from './bufferStorage';
 import type {
   HydraNode, PipeEdgeData, GlobalParams, SourceData, RadiatorData,
-  HeatGeneratorData, BufferData, FlowBypassData,
+  HeatGeneratorData, BufferData, FlowBypassData, MixerData,
 } from '../types';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -25,6 +30,38 @@ export interface SimDataPoint {
     valvePos: number;
     returnTemp: number;
     availablePressurePa: number;
+    /** An den Raum abgegebene Leistung [W] (Fußbodenheizung: Estrich puffert die Differenz zu heatW). */
+    roomHeatW: number;
+    /** Vorlauftemperatur am Verbraucher [°C] (hinter einem Mischer: Mischtemperatur). */
+    supplyTemp: number;
+    /** Fußbodenheizung: Estrichtemperatur [°C]. */
+    screedTemp?: number;
+    /** Fußbodenheizung: Oberflächentemperatur [°C]. */
+    surfaceTemp?: number;
+    /** Rücklauf-Fußbodenheizung: Heizkörperrücklauf = Vorlauf der Fläche [°C]. */
+    radiatorReturnTemp?: number;
+    /** Rücklauf-Fußbodenheizung: Leistung des Heizkörpers allein [W]. */
+    radiatorHeatW?: number;
+    /** RTB-Stellung 0..1. */
+    rtbPos?: number;
+    /** Raumthermostat (auf/zu): fordert gerade Wärme an. */
+    callForHeat?: boolean;
+    /** Mischerkreis, in dem der Verbraucher liegt (fehlt = Hauptkreis). */
+    circuitId?: string;
+  }[];
+  /** Mischerkreise. */
+  mixers?: {
+    nodeId: string;
+    label: string;
+    supplyTemp: number;
+    targetTemp: number;
+    returnTemp: number;
+    primarySupplyTemp: number;
+    primaryFlowM3h: number;
+    secondaryFlowM3h: number;
+    valvePos: number;
+    heatW: number;
+    pumpPressurePa: number;
   }[];
   bypasses: {
     nodeId: string;
@@ -87,6 +124,8 @@ export interface EnergyBalance {
   bufferLossWh: number;      // ∫ UA × (T_buffer_avg − T_ambient) dt
   bufferStorageWh: number;   // ΔE of buffer water (positive = charged)
   pipeStorageWh: number;     // ΔE of water in pipes (positive = heated up)
+  /** ΔE des Estrichs der Fußbodenheizungen (positiv = aufgeheizt). */
+  screedStorageWh: number;
   waterSideResidualWh: number; // should be ≈ 0; nonzero indicates numerical drift
   /** ∫ Wärmeentzug durch Abtauvorgänge dt (positiv = dem Wasser entzogen). */
   defrostExtractWh: number;
@@ -114,6 +153,30 @@ function avgReturnTemp(
   const totalFlow = radData.reduce((s, r) => s + r.flowM3h, 0);
   if (totalFlow < 1e-9) return fallback;
   return radData.reduce((s, r) => s + r.returnTemp * r.flowM3h, 0) / totalFlow;
+}
+
+/**
+ * Rücklauftemperatur des Hauptkreises bei Mischerkreisen: Verbraucher, die
+ * direkt am Hauptkreis hängen, und der Primärrücklauf jedes Mischers
+ * (= Sekundärrücklauf), gewichtet mit dem Primärvolumenstrom.
+ */
+function primaryReturnTemp(
+  flows: import('./hydraulics').RadiatorFlow[],
+  radData: SimDataPoint['radiators'],
+  nodes: HydraNode[],
+  fallback: number,
+): number {
+  let q = 0, qt = 0;
+  for (const f of flows) {
+    if (f.circuitId) continue;
+    const type = nodes.find(n => n.id === f.nodeId)?.type;
+    let T: number | undefined;
+    if (type === 'radiator') T = radData.find(r => r.nodeId === f.nodeId)?.returnTemp;
+    else if (type === 'mixer') T = f.returnTemp;
+    if (T === undefined || f.flowM3h <= 0) continue;
+    q += f.flowM3h; qt += f.flowM3h * T;
+  }
+  return q > 1e-9 ? qt / q : fallback;
 }
 
 /** Calculate total external heat power [W] for a radiator from all assigned external heat sources. */
@@ -239,6 +302,46 @@ export function runSimulation(
     radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
   );
 
+  // ── Fußbodenheizung: Estrichtemperatur (Speicher) ─────────────────────────
+  //     (auch die Rücklauf-Fußbodenheizung eines Heizkörpers)
+  const floorNodes = radiatorNodes.filter(n => floorPartOf(n.data as RadiatorData) !== undefined);
+  const screedTemps = new Map<string, number>(floorNodes.map(n => {
+    const d = n.data as RadiatorData;
+    const f = floorPartOf(d)!;
+    return [n.id, f.screedStartTemp ?? d.roomStartTemp];
+  }));
+  const screedInit = new Map(screedTemps);
+  const screedCap = new Map<string, number>(
+    floorNodes.map(n => [n.id, floorParams(floorPartOf(n.data as RadiatorData)!).screedCapWh])
+  );
+
+  // ── Rücklauftemperaturbegrenzer: Stellung (startet offen, System kalt) ────
+  const rtbNodes = radiatorNodes.filter(n => !(n.data as RadiatorData).disabled && rtbOf(n.data as RadiatorData));
+  const rtbPositions = new Map<string, number>(rtbNodes.map(n => [n.id, 1]));
+
+  // ── Raumthermostat mit Stellantrieb (auf/zu) ──────────────────────────────
+  const switchedNodes = radiatorNodes.filter(n => valveControlOf(n.data as RadiatorData) === 'on-off');
+  const callForHeat = new Map<string, boolean>(switchedNodes.map(n => {
+    const d = n.data as RadiatorData;
+    return [n.id, d.roomStartTemp < d.targetTemp];
+  }));
+  // Stellantrieb startet in der Endlage, die der Anforderung entspricht
+  const actuatorPos = new Map<string, number>(
+    switchedNodes.map(n => [n.id, callForHeat.get(n.id) ? 1 : 0])
+  );
+
+  // ── Mischerkreise: Stellung (Primäranteil) aus dem statischen Abgleich ────
+  const mixerNodes = nodes.filter(n => n.type === 'mixer');
+  const mixerStates = new Map<string, MixerState>();
+  if (mixerNodes.length > 0) {
+    const init = solveHydraulics(nodes, edges, new Map(roomTemps), {
+      supplyTemp: getSupplyTemp(), generatorFlow: primaryFlowM3h,
+    });
+    for (const m of init.mixers ?? []) {
+      mixerStates.set(m.nodeId, { valvePos: m.valvePos, returnTemp: m.returnTemp });
+    }
+  }
+
   const dt = globalParams.timeStep;
   const stepsToRun = Math.min(Math.ceil(globalParams.simDuration / dt), MAX_STEPS);
   const truncated = Math.ceil(globalParams.simDuration / dt) > MAX_STEPS;
@@ -285,11 +388,29 @@ export function runSimulation(
       );
     }
 
+    // 1b. Raumthermostat (auf/zu) mit Schaltdifferenz; der thermische
+    //     Stellantrieb fährt mit seiner Laufzeit linear auf bzw. zu.
+    for (const n of switchedNodes) {
+      const d = n.data as RadiatorData;
+      const T = roomTemps.get(n.id) ?? d.roomStartTemp;
+      const h = Math.max(0, d.thermostatHysteresisK ?? DEFAULT_THERMOSTAT_HYSTERESIS_K) / 2;
+      let call = callForHeat.get(n.id)!;
+      if (call && T >= d.targetTemp + h) call = false;
+      else if (!call && T <= d.targetTemp - h) call = true;
+      callForHeat.set(n.id, call);
+      const runTime = Math.max(0, d.actuatorRunTime ?? DEFAULT_ACTUATOR_RUN_TIME_S);
+      const goal = call ? 1 : 0;
+      const pos = actuatorPos.get(n.id)!;
+      const maxStep = runTime > 0 ? dt / runTime : 1;
+      actuatorPos.set(n.id, pos + Math.max(-maxStep, Math.min(maxStep, goal - pos)));
+    }
+
     // 2. Valve positions: thermostat for radiators, flow-based for bypass valves
     //    Mit Ventileinsatz stammt der Öffnungsgrad aus der Einsatzkennlinie
     //    (Regelabweichung am gefilterten Sensor), sonst aus dem Proportionalbereich.
+    //    Stellantriebe (auf/zu) liefern ihre Stellung direkt.
     const valvePositions = new Map<string, number>(
-      radiatorNodes.map(n => [n.id, radiatorValveOpening(n.data as RadiatorData, sensedTemp.get(n.id)!)])
+      radiatorNodes.map(n => [n.id, radiatorValveOpening(n.data as RadiatorData, sensedTemp.get(n.id)!, actuatorPos.get(n.id))])
     );
     for (const bn of bypassNodes) {
       const d = bn.data as FlowBypassData;
@@ -304,6 +425,8 @@ export function runSimulation(
       supplyTemp, valvePositions, thermostatTemps: sensedTemp,
       generatorFlow: primaryFlowM3h,
       generatorPumpBoostPercent: defrost.pumpBoostPercent,
+      screedTemps, mixerStates,
+      rtbPositions: rtbNodes.length > 0 ? rtbPositions : undefined,
     });
     if (hydraulics.error && step === 0) return { result: [], truncated: false, error: hydraulics.error };
 
@@ -334,17 +457,63 @@ export function runSimulation(
       const roomTemp = roomTemps.get(n.id) ?? d.roomStartTemp;
       const radFlow = hydraulics.radiatorFlows.find(r => r.nodeId === n.id);
       const flowM3h = radFlow?.flowM3h ?? 0;
-      const { heatW, returnTemp } = computeRadiatorHeat(flowM3h, supplyTemp, roomTemp, d.nominalPower, (d.exponent as number | undefined));
+      const T_VL_here = radFlow?.supplyTemp ?? supplyTemp;
+      const heat = computeEmitterHeat(d, flowM3h, T_VL_here, roomTemp, screedTemps.get(n.id));
       return {
-        nodeId: n.id, label: d.label, roomTemp, heatW, flowM3h,
+        nodeId: n.id, label: d.label, roomTemp, heatW: heat.heatW, flowM3h,
         valvePos: valvePositions.get(n.id) ?? 0,
-        returnTemp,
+        returnTemp: heat.returnTemp,
         availablePressurePa: radFlow?.availablePressurePa ?? 0,
+        roomHeatW: heat.roomHeatW,
+        supplyTemp: T_VL_here,
+        screedTemp: heat.screedTemp,
+        surfaceTemp: heat.surfaceTemp,
+        callForHeat: callForHeat.get(n.id),
+        circuitId: radFlow?.circuitId,
+        radiatorReturnTemp: heat.radiatorReturnTemp,
+        radiatorHeatW: heat.radiatorHeatW,
+        rtbPos: rtbPositions.get(n.id),
       };
     });
 
-    // Gemischte Rücklauftemperatur des Heizkreises (vor der Puffer-/Kettenrechnung)
-    const T_circ_return = avgReturnTemp(radData, bufferTemps[0] ?? bufInitTemp);
+    // 4b. RTB: Die Rücklauftemperatur reagiert im Modell ohne Laufzeit auf die
+    //     Stellung – eine explizite Rückkopplung (Stellung aus dem letzten
+    //     Rücklauf) schwingt dann von Schritt zu Schritt. Stattdessen wird lokal
+    //     die Gleichgewichtsstellung bestimmt (Stellung passt zur Rücklauftemperatur,
+    //     die sie bei gleichem Differenzdruck am Zweig erzeugt); die tatsächliche
+    //     Stellung folgt ihr mit der Trägheit des Dehnstoff-Fühlers.
+    //     Ohne Durchfluss (Heizkörperventil zu) kühlt das Wasser am Fühler auf
+    //     Estrichtemperatur ab: Ziel ist dann die Öffnung bei dieser Temperatur.
+    for (const n of rtbNodes) {
+      const d = n.data as RadiatorData;
+      const rtb = rtbOf(d)!;
+      const entry = radData.find(r => r.nodeId === n.id)!;
+      const p0 = rtbPositions.get(n.id)!;
+      let goal: number;
+      const Q0 = entry.flowM3h / 3600;
+      if (Q0 > 1e-9 && entry.availablePressurePa > 0) {
+        const dp = entry.availablePressurePa;
+        // Widerstand vor dem RTB (Ventil, Rohre) aus dem aktuellen Betriebspunkt
+        const R_rest = Math.max(0, dp / (Q0 * Q0) - emitterSeriesR(d, p0));
+        const roomT = roomTemps.get(n.id) ?? d.roomStartTemp;
+        goal = solveRtbPosition(rtb, p => {
+          const R = R_rest + emitterSeriesR(d, p);
+          const flow = R > 0 ? Math.sqrt(dp / R) * 3600 : 0;
+          return computeEmitterHeat(d, flow, entry.supplyTemp, roomT, screedTemps.get(n.id)).returnTemp;
+        });
+      } else {
+        goal = rtbOpening(rtb, entry.screedTemp ?? entry.roomTemp);
+      }
+      const tau = Math.max(0, rtb.sensorTimeS);
+      const a = tau > 0 ? 1 - Math.exp(-dt / tau) : 1;
+      rtbPositions.set(n.id, p0 + a * (goal - p0));
+    }
+
+    // Gemischte Rücklauftemperatur des Heizkreises (vor der Puffer-/Kettenrechnung).
+    // Mit Mischern zählt nur der Hauptkreis: Verbraucher dort + Primärrücklauf der Mischer.
+    const T_circ_return = hydraulics.mixers
+      ? primaryReturnTemp(hydraulics.radiatorFlows, radData, nodes, bufferTemps[0] ?? bufInitTemp)
+      : avgReturnTemp(radData, bufferTemps[0] ?? bufInitTemp);
 
     // 5. Generator and buffer snapshot for data point
     let bufferSnap: SimDataPoint['buffer'];
@@ -386,6 +555,19 @@ export function runSimulation(
     result.push({
       time: timeSec,
       radiators: radData,
+      mixers: hydraulics.mixers?.map(m => ({
+        nodeId: m.nodeId,
+        label: (nodes.find(n => n.id === m.nodeId)?.data as MixerData | undefined)?.label ?? m.nodeId,
+        supplyTemp: m.supplyTemp,
+        targetTemp: m.targetTemp,
+        returnTemp: m.returnTemp,
+        primarySupplyTemp: m.primarySupplyTemp,
+        primaryFlowM3h: m.primaryFlowM3h,
+        secondaryFlowM3h: m.secondaryFlowM3h,
+        valvePos: m.valvePos,
+        heatW: m.heatW,
+        pumpPressurePa: m.pumpPressurePa,
+      })),
       bypasses: bypassNodes.map(bn => {
         const bf = hydraulics.radiatorFlows.find(r => r.nodeId === bn.id);
         return {
@@ -424,13 +606,31 @@ export function runSimulation(
         const externalHeatW = getTotalExternalHeatPower(d, globalParams, timeSec);
         const envelopeW = d.roomHeatLoss * (roomTemp - globalParams.outsideTemp);
         roomTemps.set(n.id,
-          roomTemp + dt * (entry.heatW + externalHeatW - envelopeW) / (C_eff * 3600)
+          roomTemp + dt * (entry.roomHeatW + externalHeatW - envelopeW) / (C_eff * 3600)
         );
+        // Fußbodenheizung: Estrich nimmt die Differenz Wasser- minus Raumleistung auf
+        const T_s = screedTemps.get(n.id);
+        if (T_s !== undefined) {
+          const C_s = screedCap.get(n.id) ?? 1;
+          screedTemps.set(n.id, T_s + dt * (entry.heatW - entry.roomHeatW) / (C_s * 3600));
+        }
         // Energy balance accumulation
         accRadiatorWh += entry.heatW * dt_h;
         accExternalWh += externalHeatW * dt_h;
         accEnvelopeWh += envelopeW * dt_h;
       }
+    }
+
+    // 6b. Mischer: Stellmotor fährt mit seiner Laufzeit auf die Stellung, die
+    //     den Sollwert liefert (Primäranteil aus Vorlauf und Sekundärrücklauf).
+    for (const m of hydraulics.mixers ?? []) {
+      const md = nodes.find(n => n.id === m.nodeId)?.data as MixerData | undefined;
+      const st = mixerStates.get(m.nodeId) ?? { valvePos: m.valvePos };
+      const ideal = idealMixerFraction(m.primarySupplyTemp, m.targetTemp, m.returnTemp);
+      const runTime = Math.max(0, md?.actuatorTime ?? 0);
+      const maxStep = runTime > 0 ? dt / runTime : 1;
+      const pos = st.valvePos + Math.max(-maxStep, Math.min(maxStep, ideal - st.valvePos));
+      mixerStates.set(m.nodeId, { valvePos: pos, returnTemp: m.returnTemp });
     }
 
     // 7. Generator control (new heat-generator node)
@@ -541,8 +741,9 @@ export function runSimulation(
     }
 
     // Update heating-only flow for bypass control (radiator flows only, no bypass contribution)
+    // Nur der Hauptkreis zählt: Verbraucher hinter Mischern laufen über die Mischerpumpe.
     lastHeatingFlowM3h = hydraulics.radiatorFlows
-      .filter(f => !bypassNodes.some(bn => bn.id === f.nodeId))
+      .filter(f => !f.circuitId && !bypassNodes.some(bn => bn.id === f.nodeId))
       .reduce((sum, f) => sum + f.flowM3h, 0);
   }
 
@@ -568,9 +769,18 @@ export function runSimulation(
       pipeStorageWh += (pipeCapPerRad.get(n.id) ?? 0) * dT;
     }
 
+    // Estrich der Fußbodenheizungen: Speicher zwischen Heizwasser und Raum
+    let screedStorageWh = 0;
+    for (const [id, T] of screedTemps) {
+      screedStorageWh += (screedCap.get(id) ?? 0) * (T - (screedInit.get(id) ?? T));
+    }
+
     const waterSideResidual = accGeneratorWh - accRadiatorWh - accBufferLossWh - bufferStorageWh;
-    // Pipe water is thermally lumped with the room (C_eff), so it belongs to the room side
-    const roomSideResidual = accRadiatorWh + accExternalWh - accEnvelopeWh - roomStorageWh - pipeStorageWh;
+    // Pipe water is thermally lumped with the room (C_eff), so it belongs to the room side.
+    // radiatorHeatWh ist die wasserseitige Abgabe; was davon im Estrich bleibt,
+    // ist noch nicht im Raum angekommen.
+    const roomSideResidual = accRadiatorWh + accExternalWh - accEnvelopeWh - roomStorageWh - pipeStorageWh
+      - screedStorageWh;
 
     balance = {
       generatorHeatWh: accGeneratorWh,
@@ -578,6 +788,7 @@ export function runSimulation(
       bufferLossWh: accBufferLossWh,
       bufferStorageWh,
       pipeStorageWh,
+      screedStorageWh,
       waterSideResidualWh: waterSideResidual,
       defrostExtractWh: accDefrostWh,
       externalHeatWh: accExternalWh,

@@ -19,10 +19,12 @@
  */
 
 import type { HydraNode, PipeEdgeData, GlobalParams, RadiatorData, SourceData, BufferData } from '../types';
-import { solveHydraulics } from './hydraulics';
-import { computeRadiatorHeat, designHeatLoadW } from './thermodynamics';
+import { solveHydraulics, valveControlOf, emitterSeriesR } from './hydraulics';
+import { designHeatLoadW } from './thermodynamics';
+import { computeEmitterHeat } from './emitter';
+import { isFloorHeating } from './floorHeating';
 import {
-  DEFAULT_DESIGN_DEVIATION_K, DEFAULT_VALVE_INSERT_ID,
+  DEFAULT_DESIGN_DEVIATION_K, DEFAULT_VALVE_INSERT_ID, DEFAULT_FLOOR_VALVE_INSERT_ID,
   designValvePreset, getValveInsert, valveKvsAt, valveRegulatedFlowM3h, type ValveInsert,
 } from '../utils/valveInserts';
 
@@ -54,21 +56,24 @@ export function resolveSupplyTemp(nodes: HydraNode[], globalParams: GlobalParams
   return (source?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70;
 }
 
-/** Volumenstrom [m³/h], der eine Ziel-Wärmeleistung liefert (Bisektion). */
-function flowForHeat(heatTarget: number, T_VL: number, T_room: number, P_nom: number, exponent?: number): number {
+/**
+ * Volumenstrom [m³/h], der eine Ziel-Wärmeleistung liefert (Bisektion).
+ * Stationär: bei der Fußbodenheizung ist der Estrich im Gleichgewicht.
+ */
+function flowForHeat(heatTarget: number, T_VL: number, T_room: number, d: RadiatorData): number {
   if (heatTarget <= 0) return 0;
   let lo = 0, hi = 50;
   for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
-    if (computeRadiatorHeat(mid, T_VL, T_room, P_nom, exponent).heatW < heatTarget) lo = mid; else hi = mid;
+    if (computeEmitterHeat(d, mid, T_VL, T_room).heatW < heatTarget) lo = mid; else hi = mid;
     if (hi - lo < 1e-6) break;
   }
   return (lo + hi) / 2;
 }
 
 /** Volumenstrom [m³/h], bei dem die Spreizung gerade `minSpread` beträgt (Bisektion). */
-function flowForMinSpread(minSpread: number, T_VL: number, T_room: number, P_nom: number, exponent?: number): number {
-  const spread = (flow: number) => T_VL - computeRadiatorHeat(flow, T_VL, T_room, P_nom, exponent).returnTemp;
+function flowForMinSpread(minSpread: number, T_VL: number, T_room: number, d: RadiatorData): number {
+  const spread = (flow: number) => T_VL - computeEmitterHeat(d, flow, T_VL, T_room).returnTemp;
   if (spread(1e-4) <= minSpread) return 1e-4;
   let lo = 1e-4, hi = 50;
   for (let i = 0; i < 60; i++) {
@@ -107,49 +112,62 @@ export function designValvePresets(
   const designDeviationK = globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K;
 
   /** Auslegung für einen einzelnen Heizkörper bei gegebenem verfügbaren Δp. */
-  const designOne = (node: HydraNode, dpAvail: number, insert: ValveInsert): ValveDesignResult | null => {
+  const designOne = (node: HydraNode, dpAvail: number, insert: ValveInsert, T_VL: number): ValveDesignResult | null => {
     const d = node.data as RadiatorData;
     if (dpAvail <= 0) return null;
 
     const Q_req = designHeatLoadW(d.roomHeatLoss, d.roomStartTemp, globalParams.outsideTemp);
     if (Q_req <= 0) return null;
 
-    const roomAtDesign = d.targetTemp - designDeviationK;
-    const flow_req = flowForHeat(Q_req, supplyTemp, roomAtDesign, d.nominalPower, d.exponent as number | undefined);
-    const sqrtDp = Math.sqrt(dpAvail / 1e5); // sqrt(dp [bar])
+    // Thermostatkopf: Auslegung bei der Auslegungs-Regeldifferenz. Stellantrieb
+    // (auf/zu) oder ungeregelt: das Ventil ist im Heizbetrieb voll offen, der
+    // Raum soll den Sollwert erreichen.
+    const switched = valveControlOf(d) !== 'thermostat';
+    const deviationK = switched ? insert.fullOpenDeviationK : designDeviationK;
+    const roomAtDesign = switched ? d.targetTemp : d.targetTemp - designDeviationK;
+    const flow_req = flowForHeat(Q_req, T_VL, roomAtDesign, d);
+
+    // Fußbodenheizung bzw. Rücklauf-Fußbodenheizung: Heizkreisrohr und RTB
+    // (voll offen) liegen in Reihe zum Ventil und verbrauchen Druck.
+    const loopR = emitterSeriesR(d, 1);
+    const valveDp = (flow: number) => Math.max(1, dpAvail - loopR * (flow / 3600) ** 2);
+    const kvFor = (flow: number) => flow / Math.sqrt(valveDp(flow) / 1e5);
 
     // Erforderlicher kV-Wert bei der Auslegungs-Regeldifferenz
-    let kVs = flow_req / sqrtDp;
+    let kVs = kvFor(flow_req);
 
     // Untergrenze: Ventil-Δp darf kvsMaxDpRadiator nicht überschreiten
     const kVs_min = flow_req / Math.sqrt(kvsMaxDpRadiator / 1e5);
     // Obergrenze aus maximalem Volumenstrom (voll geöffnet)
-    const kVs_maxFlow = kvsMaxFlowRadiator / sqrtDp;
+    const kVs_maxFlow = kvFor(kvsMaxFlowRadiator);
     // Obergrenze aus minimaler Spreizung (voll geöffnet)
-    const flow_minSpread = flowForMinSpread(kvsMinSpread, supplyTemp, roomAtDesign, d.nominalPower, d.exponent as number | undefined);
-    const kVs_maxSpread = flow_minSpread / sqrtDp;
+    const minSpread = isFloorHeating(d) ? (globalParams.kvsMinSpreadFloor ?? 5) : kvsMinSpread;
+    const flow_minSpread = flowForMinSpread(minSpread, T_VL, roomAtDesign, d);
+    const kVs_maxSpread = kvFor(flow_minSpread);
 
     const kVs_max = Math.min(kVs_maxFlow, kVs_maxSpread);
     kVs = Math.max(kVs_min, Math.min(kVs, kVs_max));
 
     // Bei Ventilen mit Differenzdruckregler ist der freigegebene Volumenstrom
-    // maßgebend – die Auswahl berücksichtigt deshalb den verfügbaren Druck.
-    const valvePreset = designValvePreset(insert, kVs, designDeviationK, dpAvail);
+    // maßgebend – die Auswahl berücksichtigt deshalb den verfügbaren Druck
+    // (am Ventil, also ohne den Verlust des Heizkreisrohrs).
+    const valvePreset = designValvePreset(insert, kVs, deviationK, loopR > 0 ? valveDp(flow_req) : dpAvail);
     return {
       nodeId: node.id,
       valveType: insert.id,
       valvePreset,
-      designDeviationK,
+      designDeviationK: deviationK,
       designRoomTemp: roomAtDesign,
       requiredKv: kVs,
-      presetKv: valveKvsAt(insert, valvePreset, designDeviationK),
+      presetKv: valveKvsAt(insert, valvePreset, deviationK),
       designFlowM3h: flow_req,
-      regulatedFlowM3h: valveRegulatedFlowM3h(insert, valvePreset, designDeviationK),
+      regulatedFlowM3h: valveRegulatedFlowM3h(insert, valvePreset, deviationK),
     };
   };
 
   const insertOf = (node: HydraNode): ValveInsert | undefined =>
-    getValveInsert((node.data as RadiatorData).valveType) ?? getValveInsert(DEFAULT_VALVE_INSERT_ID);
+    getValveInsert((node.data as RadiatorData).valveType)
+    ?? getValveInsert(isFloorHeating(node.data as RadiatorData) ? DEFAULT_FLOOR_VALVE_INSERT_ID : DEFAULT_VALVE_INSERT_ID);
 
   const applyPresets = (presets: Map<string, number>): HydraNode[] =>
     nodes.map(n => {
@@ -174,8 +192,10 @@ export function designValvePresets(
     for (const node of radiatorNodes) {
       const insert = insertOf(node);
       if (!insert) continue;
-      const dpAvail = hydraulics.radiatorFlows.find(r => r.nodeId === node.id)?.availablePressurePa ?? 0;
-      const r = designOne(node, dpAvail, insert);
+      const rf = hydraulics.radiatorFlows.find(r => r.nodeId === node.id);
+      const dpAvail = rf?.availablePressurePa ?? 0;
+      // Hinter einem Mischer gilt dessen Vorlauftemperatur
+      const r = designOne(node, dpAvail, insert, rf?.supplyTemp ?? supplyTemp);
       if (r) results.push(r);
     }
 

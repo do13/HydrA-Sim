@@ -187,8 +187,33 @@ const DANFOSS_RA_DV: ValveInsert = {
   regulatedDpPa: RA_DV_REGULATED_DP_PA, // 50 mbar über dem Einsatz
 };
 
+/**
+ * Heizkreisverteiler – Regulierventil mit Durchflussanzeige (**generisch**).
+ *
+ * Kein Herstellerdatenblatt: Beispielwerte in der typischen Größenordnung für
+ * Fußbodenheizkreise. Im Verteiler sitzt meist ein thermischer Stellantrieb
+ * (auf/zu); maßgebend ist dann der Voll-offen-Wert der Voreinstellung. Die
+ * Teilhub-Kurven (1 K / 2 K) gelten nur, falls ein Thermostatkopf montiert ist.
+ */
+const MANIFOLD_FULL_OPEN = [0.10, 0.17, 0.25, 0.35, 0.47, 0.62, 0.80, 1.05];
+const MANIFOLD_GENERIC: ValveInsert = {
+  id: 'VerteilerGenerisch',
+  name: 'Verteilerventil (generisch)',
+  description: 'Heizkreisverteiler, 8 Stufen, voll offen 0,10 … 1,05 m³/h (Beispielwerte, kein Datenblatt)',
+  presetCount: 8,
+  curves: [
+    { deviationK: 1, kvs: MANIFOLD_FULL_OPEN.map(k => Math.round(k * 0.5 * 1000) / 1000) },
+    { deviationK: 2, kvs: MANIFOLD_FULL_OPEN.map(k => Math.round(k * 0.8 * 1000) / 1000) },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [...MANIFOLD_FULL_OPEN],
+};
+
+/** Standard-Ventil für Fußbodenheizkreise (Heizkreisverteiler). */
+export const DEFAULT_FLOOR_VALVE_INSERT_ID = MANIFOLD_GENERIC.id;
+
 /** Alle bekannten Ventileinsätze. */
-export const VALVE_INSERTS: ValveInsert[] = [AV9, DANFOSS_RA_N, OVENTROP_A, DANFOSS_RA_DV];
+export const VALVE_INSERTS: ValveInsert[] = [AV9, DANFOSS_RA_N, OVENTROP_A, DANFOSS_RA_DV, MANIFOLD_GENERIC];
 
 /** Standard-Ventileinsatz für neue Auslegungen. */
 export const DEFAULT_VALVE_INSERT_ID = AV9.id;

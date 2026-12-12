@@ -61,6 +61,127 @@ export type RadiatorData = Record<string, unknown> & {
   roomHeatLoss: number; // W/K
   disabled?: boolean; // when true the radiator is bypassed in hydraulics
   externalHeatSourceIds?: string[]; // IDs of external heat sources assigned to this radiator/room
+
+  // ── Art der Heizfläche ──────────────────────────────────────────────────
+  /**
+   * Heizfläche: Heizkörper (EN 442, Standard) oder Fußbodenheizung
+   * (EN 1264, Estrich als Wärmespeicher, siehe `engine/floorHeating.ts`).
+   */
+  emitterType?: EmitterType;
+  /**
+   * Fußbodenheizung: Bauart.
+   * - `wet`    – Nassestrich (Bauart A): Rohr unten im Estrich, ~45 mm Überdeckung (Standard)
+   * - `milled` – Fräsystem: nachträglich in den Bestandsestrich gefräst, Rohr dicht
+   *   unter der Oberfläche; der Estrich darunter wirkt als angekoppelter Speicher
+   */
+  floorSystem?: FloorSystem;
+  /** Fräsystem: Überdeckung über Rohroberkante [mm] (Verguss + Ausgleichsmasse, ohne Oberbelag). */
+  pipeCoverMm?: number;
+  /** Fußbodenheizung: beheizte Fläche [m²]. */
+  floorArea?: number;
+  /** Fußbodenheizung: Verlegeabstand [cm]. */
+  pipeSpacingCm?: number;
+  /** Fußbodenheizung: Wärmeleitwiderstand Bodenbelag R_λB [m²K/W]. */
+  floorCoveringR?: number;
+  /** Fußbodenheizung: Estrichdicke [cm] (Wärmespeicher). */
+  screedThicknessCm?: number;
+  /** Fußbodenheizung: Starttemperatur des Estrichs [°C] (Standard: Raum-Starttemperatur). */
+  screedStartTemp?: number;
+  /**
+   * Fußbodenheizung: Rohrlänge des Heizkreises [m] (Vor- und Rücklauf,
+   * inkl. Anbindung). Fehlt der Wert, gilt Fläche / Verlegeabstand + 10 m.
+   */
+  loopLengthM?: number;
+  /** Fußbodenheizung: Rohr-Innendurchmesser [mm] (Standard 12 mm = 16 × 2). */
+  loopInnerDiameterMm?: number;
+
+  /**
+   * Rücklauf-Fußbodenheizung im **selben Raum** (nur bei Heizkörpern): Das
+   * Rücklaufwasser des Heizkörpers durchströmt anschließend diese Fläche.
+   * Der Volumenstrom ist für beide gleich; geregelt wird über das
+   * Heizkörperventil, optional zusätzlich über einen RTB.
+   */
+  returnFloor?: ReturnFloorData;
+
+  // ── Regelung ─────────────────────────────────────────────────────────────
+  /**
+   * Regelung des Ventils:
+   * - `thermostat` – Thermostatkopf, proportional (Standard, bisheriges Verhalten)
+   * - `on-off`     – Raumthermostat mit thermischem Stellantrieb (auf/zu, Hysterese)
+   * - `open`       – ungeregelt, Ventil dauerhaft offen (Selbstregeleffekt)
+   */
+  valveControl?: ValveControl;
+  /** Raumthermostat (on-off): Schaltdifferenz [K], Standard 0,5 K. */
+  thermostatHysteresisK?: number;
+  /** Raumthermostat (on-off): Laufzeit des Stellantriebs zu ↔ auf [s], Standard 180 s. */
+  actuatorRunTime?: number;
+};
+
+export type EmitterType = 'radiator' | 'floor';
+
+/** Kenndaten einer Fußbodenheizfläche (gemeinsame Felder, siehe `RadiatorData`). */
+export type FloorFields = {
+  floorSystem?: FloorSystem;
+  pipeCoverMm?: number;
+  floorArea?: number;
+  pipeSpacingCm?: number;
+  floorCoveringR?: number;
+  screedThicknessCm?: number;
+  screedStartTemp?: number;
+  loopLengthM?: number;
+  loopInnerDiameterMm?: number;
+};
+
+/** Rücklauf-Fußbodenheizung hinter einem Heizkörper (gleicher Raum). */
+export type ReturnFloorData = FloorFields & {
+  /** Rücklauftemperaturbegrenzer (RTB) am Austritt der Fußbodenheizung. */
+  rtb?: RtbData;
+};
+
+/**
+ * Rücklauftemperaturbegrenzer: Thermostatventil, das auf die Rücklauftemperatur
+ * der Fläche reagiert (proportional). Offen unterhalb `setpoint − pBand/2`,
+ * zu oberhalb `setpoint + pBand/2`.
+ */
+export type RtbData = {
+  enabled: boolean;
+  /** Begrenzungstemperatur [°C]. */
+  setpoint: number;
+  /** Proportionalbereich [K]. */
+  pBandK: number;
+  /** kVs des RTB-Ventils (voll offen) [m³/h]. */
+  kvs: number;
+  /** Trägheit des Fühlers [s] (0 = sofort). */
+  sensorTimeS: number;
+};
+export type FloorSystem = 'wet' | 'milled';
+export type ValveControl = 'thermostat' | 'on-off' | 'open';
+
+/**
+ * Mischerkreis: 3-Wege-Mischventil + eigene Kreispumpe (Beimischschaltung).
+ *
+ * Primärseitig (Eingang) wirkt er wie ein Verbraucher, der nur so viel heißes
+ * Vorlaufwasser zieht, wie zum Erreichen der Soll-Vorlauftemperatur nötig ist;
+ * der Rest des Sekundärstroms wird aus dem eigenen Rücklauf beigemischt.
+ * Sekundärseitig (Ausgang) treibt die Mischerpumpe den angeschlossenen Kreis.
+ */
+export type MixerData = Record<string, unknown> & {
+  label: string;
+  description?: string;
+  /** Soll-Vorlauftemperatur des gemischten Kreises [°C]. */
+  targetTemp: number;
+  /** kVs des Mischventils (primärseitiger Durchgang, voll geöffnet) [m³/h]. */
+  valveKvs: number;
+  /** Laufzeit des Mischer-Stellmotors 0 → 100 % [s] (0 = ideal, sofort). */
+  actuatorTime: number;
+  /** Betriebsart der Mischerkreispumpe. */
+  pumpMode: 'constant-pressure' | 'proportional-pressure' | 'constant-flow';
+  /** Förderdruck (konstant) [Pa]. */
+  pumpPressure: number;
+  /** Max. Förderhöhe (Proportionaldruck) [m]. */
+  pumpMaxHead: number;
+  /** Volumenstrom (konstant) bzw. Auslegungsvolumenstrom (Proportionaldruck) [m³/h]. */
+  pumpFlow: number;
 };
 
 /** Time interval for external heat input [seconds] */
@@ -205,13 +326,15 @@ export type RadiatorNodeT     = Node<RadiatorData,       'radiator'>;
 export type HeatGeneratorNodeT = Node<HeatGeneratorData, 'heat-generator'>;
 export type BufferNodeT        = Node<BufferData,        'buffer'>;
 export type FlowBypassNodeT    = Node<FlowBypassData,    'flow-bypass'>;
+export type MixerNodeT         = Node<MixerData,         'mixer'>;
 
 export type HydraNode = SourceNodeT | PumpNodeT | TeeNodeT | RadiatorNodeT
-                      | HeatGeneratorNodeT | BufferNodeT | FlowBypassNodeT;
+                      | HeatGeneratorNodeT | BufferNodeT | FlowBypassNodeT | MixerNodeT;
 export type PipeEdgeData = Edge<PipeData>;
 
 export type HydraNodeKind = 'source' | 'pump' | 'tee' | 'radiator'
-                           | 'heat-generator' | 'buffer' | 'flow-bypass';
+                           | 'heat-generator' | 'buffer' | 'flow-bypass' | 'mixer'
+                           | 'floor-heating';
 
 /**
  * Ventil-/Thermostat-Einstellung eines Heizkörpers.
@@ -253,6 +376,8 @@ export interface GlobalParams {
   kvsMaxDpRadiator: number; // Pa
   kvsMaxFlowRadiator: number; // m³/h
   kvsMinSpread: number; // K
+  /** Mindestspreizung für Fußbodenheizkreise bei der Auslegung [K] (Standard 5 K). */
+  kvsMinSpreadFloor?: number;
   /**
    * Regelabweichung (T_Soll − T_Raum), für die die Ventilvoreinstellung
    * ausgelegt wird [K]. Entspricht der bleibenden Regelabweichung im
@@ -311,6 +436,44 @@ export function createDefaultNode(kind: HydraNodeKind, position: XYPosition): Hy
           roomHeatLoss: 50,
           externalHeatSourceIds: [],
         },
+      };
+    case 'floor-heating':
+      // Fußbodenheizung: Verbraucher vom Typ `radiator` mit `emitterType: 'floor'`
+      return {
+        id: `floor-${_idCounter}`, type: 'radiator' as const, position,
+        data: {
+          label: 'Fußbodenheizung',
+          emitterType: 'floor',
+          nominalPower: 0,
+          kVs: 0.6,
+          targetTemp: 21,
+          roomStartTemp: 20,
+          roomHeatCapacity: 50,
+          roomHeatLoss: 35,
+          floorArea: 15,
+          pipeSpacingCm: 15,
+          floorCoveringR: 0.05,
+          screedThicknessCm: 6.5,
+          loopInnerDiameterMm: 12,
+          valveControl: 'on-off',
+          thermostatHysteresisK: 0.5,
+          actuatorRunTime: 180,
+          externalHeatSourceIds: [],
+        } as RadiatorData,
+      };
+    case 'mixer':
+      return {
+        id, type: 'mixer' as const, position,
+        data: {
+          label: 'Mischerkreis',
+          targetTemp: 35,
+          valveKvs: 2.5,
+          actuatorTime: 120,
+          pumpMode: 'constant-pressure',
+          pumpPressure: 20000,
+          pumpMaxHead: 4,
+          pumpFlow: 0.6,
+        } as MixerData,
       };
     case 'heat-generator':
       return {

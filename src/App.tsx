@@ -18,6 +18,7 @@ import { SourceNode } from './components/nodes/SourceNode';
 import { PumpNode } from './components/nodes/PumpNode';
 import { TeeNode } from './components/nodes/TeeNode';
 import { RadiatorNode } from './components/nodes/RadiatorNode';
+import { MixerNode } from './components/nodes/MixerNode';
 import { BufferNode } from './components/nodes/BufferNode';
 import { HeatGeneratorNode } from './components/nodes/HeatGeneratorNode';
 import { FlowBypassNode } from './components/nodes/FlowBypassNode';
@@ -33,7 +34,7 @@ import { TopologyContext } from './context/TopologyContext';import { solveHydrau
 import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
 import { designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
-import type { RadiatorFlow } from './engine/hydraulics';
+import type { RadiatorFlow, MixerResult } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
 import type { NetworkExport } from './utils/export';
 import { migrateNetwork } from './utils/migrate';
@@ -65,6 +66,7 @@ const nodeTypes = {
   'buffer': BufferNode,
   'heat-generator': HeatGeneratorNode,
   'flow-bypass': FlowBypassNode,
+  mixer: MixerNode,
 };
 const edgeTypes = { pipe: PipeEdge };
 
@@ -452,8 +454,30 @@ function FlowApp() {
       upstreamPipeCapWh: 0,
       returnTemp: r.returnTemp,
       heatW: r.heatW,
+      roomHeatW: r.roomHeatW,
+      supplyTemp: r.supplyTemp,
+      screedTemp: r.screedTemp,
+      surfaceTemp: r.surfaceTemp,
+      radiatorReturnTemp: r.radiatorReturnTemp,
+      radiatorHeatW: r.radiatorHeatW,
+      rtbPos: r.rtbPos,
+      circuitId: r.circuitId,
+    }));
+    const mixers: MixerResult[] | undefined = dp.mixers?.map(m => ({
+      nodeId: m.nodeId,
+      primarySupplyTemp: m.primarySupplyTemp,
+      supplyTemp: m.supplyTemp,
+      targetTemp: m.targetTemp,
+      returnTemp: m.returnTemp,
+      primaryFlowM3h: m.primaryFlowM3h,
+      secondaryFlowM3h: m.secondaryFlowM3h,
+      primaryFraction: m.secondaryFlowM3h > 1e-9 ? Math.min(1, m.primaryFlowM3h / m.secondaryFlowM3h) : 0,
+      valvePos: m.valvePos,
+      pumpPressurePa: m.pumpPressurePa,
+      heatW: m.heatW,
     }));
     return {
+      mixers,
       radiatorFlows,
       edgeFlows: new Map(Object.entries(dp.hydraulic.edgeFlows)),
       edgePressureDrops: new Map(Object.entries(dp.hydraulic.edgePressureDrops)),

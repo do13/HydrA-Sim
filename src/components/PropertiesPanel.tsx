@@ -13,6 +13,8 @@ import type {
   BufferData,
   HeatGeneratorData,
   FlowBypassData,
+  MixerData,
+  RtbData,
   GlobalParams,
   TeeData,
   GeneratorSensor,
@@ -22,8 +24,16 @@ import type {
 import { createDefrostEvent } from '../types';
 import { useHydraulics } from '../context/HydraulicsContext';
 import { useTimeline } from '../context/SimTimelineContext';
-import { computeRadiatorHeat, designHeatLoadW } from '../engine/thermodynamics';
-import { radiatorValveKv, radiatorValveOpening } from '../engine/hydraulics';
+import { designHeatLoadW } from '../engine/thermodynamics';
+import {
+  radiatorValveKv, radiatorValveOpening, valveControlOf,
+  DEFAULT_THERMOSTAT_HYSTERESIS_K, DEFAULT_ACTUATOR_RUN_TIME_S,
+} from '../engine/hydraulics';
+import { computeEmitterHeat } from '../engine/emitter';
+import {
+  isFloorHeating, floorParams, floorLoopLength, floorPartOf, FLOOR_DEFAULTS, FLOOR_SURFACE_MAX_TEMP,
+  RETURN_FLOOR_DEFAULTS, RTB_DEFAULTS,
+} from '../engine/floorHeating';
 import {
   DEFAULT_DESIGN_DEVIATION_K, VALVE_INSERTS, getValveInsert,
   valveKvsAt, valvePresets, valveRegulatedFlowM3h, valveRequiredUpstreamPressurePa,
@@ -454,6 +464,187 @@ const ValveCurveChart = memo(function ValveCurveChart({
   );
 });
 
+/**
+ * Eingabefelder einer Fußbodenheizfläche (eigenständige FBH oder
+ * Rücklauf-Fußbodenheizung eines Heizkörpers). `fd` ist die Fläche als
+ * Heizfläche gesehen (siehe `floorPartOf`), `onChange` schreibt die Felder.
+ */
+function FloorFieldsEditor({ fd, onChange, simRad, opPoint }: {
+  fd: RadiatorData;
+  onChange: (p: Record<string, unknown>) => void;
+  simRad?: { surfaceTemp?: number; screedTemp?: number };
+  opPoint?: { surfaceTemp?: number; screedTemp?: number };
+}) {
+  const floor = floorParams(fd);
+  return (
+    <>
+      <Field label="Bauart">
+        <select
+          className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+          value={fd.floorSystem ?? 'wet'}
+          onChange={e => onChange(e.target.value === 'milled'
+            ? { floorSystem: 'milled', pipeCoverMm: fd.pipeCoverMm ?? FLOOR_DEFAULTS.pipeCoverMm }
+            : { floorSystem: undefined })}
+        >
+          <option value="wet">Nassestrich (Rohr im Estrich, ~45 mm Überdeckung)</option>
+          <option value="milled">Fräsystem (nachträglich eingefräst)</option>
+        </select>
+      </Field>
+      {floor.system === 'milled' && (
+        <>
+          <Field label="Überdeckung über Rohroberkante">
+            <NumInput value={fd.pipeCoverMm ?? FLOOR_DEFAULTS.pipeCoverMm} onChange={v => onChange({ pipeCoverMm: v })} min={0} max={30} step={0.5} unit="mm" />
+          </Field>
+          <p className="text-xs text-gray-400 -mt-1">
+            Verguss über dem Rohr (Frästiefe − Rohr-Außendurchmesser) plus Ausgleichsmasse.
+            Fliesen samt Kleber gehören zum Bodenbelag.
+          </p>
+        </>
+      )}
+      <Field label="Beheizte Fläche">
+        <NumInput value={fd.floorArea ?? FLOOR_DEFAULTS.floorArea} onChange={v => onChange({ floorArea: v })} min={1} max={200} step={0.5} unit="m²" />
+      </Field>
+      <Field label="Verlegeabstand">
+        <select
+          className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+          value={fd.pipeSpacingCm ?? FLOOR_DEFAULTS.pipeSpacingCm}
+          onChange={e => onChange({ pipeSpacingCm: Number(e.target.value) })}
+        >
+          {[5, 10, 15, 20, 25, 30].map(v => <option key={v} value={v}>VA {v} cm</option>)}
+        </select>
+      </Field>
+      <Field label="Bodenbelag R_λB">
+        <select
+          className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+          value={fd.floorCoveringR ?? FLOOR_DEFAULTS.floorCoveringR}
+          onChange={e => onChange({ floorCoveringR: Number(e.target.value) })}
+        >
+          <option value={0}>0,00 – ohne Belag</option>
+          <option value={0.01}>0,01 – Fliesen / Stein</option>
+          <option value={0.05}>0,05 – Parkett dünn / Vinyl</option>
+          <option value={0.1}>0,10 – Parkett / Teppich</option>
+          <option value={0.15}>0,15 – dicker Teppich (Grenzwert EN 1264)</option>
+        </select>
+      </Field>
+      <Field label={floor.system === 'milled' ? 'Dicke Bestandsestrich' : 'Estrichdicke'}>
+        <NumInput value={fd.screedThicknessCm ?? FLOOR_DEFAULTS.screedThicknessCm} onChange={v => onChange({ screedThicknessCm: v })} min={2} max={15} step={0.5} unit="cm" />
+      </Field>
+      <Field label="Rohrlänge Heizkreis (VL + RL)">
+        <NumInput value={Math.round(floorLoopLength(fd) * 10) / 10} onChange={v => onChange({ loopLengthM: v })} min={5} max={200} step={1} unit="m" />
+      </Field>
+      {fd.loopLengthM ? (
+        <button className="text-xs text-blue-600 hover:underline" onClick={() => onChange({ loopLengthM: undefined })}>
+          ↺ aus Fläche und Verlegeabstand ableiten
+        </button>
+      ) : null}
+      <Field label="Rohr-Innendurchmesser">
+        <NumInput value={fd.loopInnerDiameterMm ?? FLOOR_DEFAULTS.loopInnerDiameterMm} onChange={v => onChange({ loopInnerDiameterMm: v })} min={8} max={20} step={0.5} unit="mm" />
+      </Field>
+      <Field label="Starttemperatur Estrich">
+        <NumInput value={fd.screedStartTemp ?? fd.roomStartTemp} onChange={v => onChange({ screedStartTemp: v })} min={-10} max={50} unit="°C" />
+      </Field>
+      <div className="text-xs text-gray-600 space-y-0.5">
+        <div>
+          K_H <span className="tabular-nums font-medium">{floor.kH.toFixed(2)}</span> W/(m²K)
+          {' '}· Speicher <span className="tabular-nums">{(floor.screedCapWh / 1000).toFixed(2)}</span> kWh/K
+        </div>
+        <div className="text-gray-400">
+          {floor.system === 'milled'
+            ? <>Rohr dicht unter der Oberfläche; Estrich als Speicher angekoppelt (≈ {(floor.screedCapWh / floor.gScreed).toFixed(1)} h)</>
+            : <>Zeitkonstante Estrich → Raum ≈ {(floor.screedCapWh / floor.gRoom).toFixed(1)} h</>}
+        </div>
+        {(simRad?.surfaceTemp ?? opPoint?.surfaceTemp) !== undefined && (
+          <div className={(simRad?.surfaceTemp ?? opPoint!.surfaceTemp!) > FLOOR_SURFACE_MAX_TEMP ? 'text-red-600' : ''}>
+            Oberfläche {(simRad?.surfaceTemp ?? opPoint!.surfaceTemp!).toFixed(1)} °C
+            {(simRad?.surfaceTemp ?? opPoint!.surfaceTemp!) > FLOOR_SURFACE_MAX_TEMP
+              ? ` – über ${FLOOR_SURFACE_MAX_TEMP} °C (Grenzwert Aufenthaltszone)`
+              : ''}
+            {(simRad?.screedTemp ?? opPoint?.screedTemp) !== undefined && (
+              <> · Estrich {(simRad?.screedTemp ?? opPoint!.screedTemp!).toFixed(1)} °C</>
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/**
+ * Rücklauf-Fußbodenheizung im selben Raum: das Rücklaufwasser des Heizkörpers
+ * durchströmt danach die Fläche (optional mit Rücklauftemperaturbegrenzer).
+ */
+function ReturnFloorEditor({ data, onUpdate, simRad, opPoint }: {
+  data: RadiatorData;
+  onUpdate: (p: Record<string, unknown>) => void;
+  simRad?: { surfaceTemp?: number; screedTemp?: number; radiatorReturnTemp?: number; rtbPos?: number };
+  opPoint?: { surfaceTemp?: number; screedTemp?: number; radiatorReturnTemp?: number; rtbPos?: number };
+}) {
+  const rf = data.returnFloor;
+  const fd = floorPartOf(data);
+  const rtb = rf?.rtb;
+  const setRf = (p: Record<string, unknown>) => onUpdate({ returnFloor: { ...rf, ...p } });
+  const setRtb = (p: Partial<RtbData>) => setRf({ rtb: { ...RTB_DEFAULTS, ...rtb, ...p } });
+  const T_rad = simRad?.radiatorReturnTemp ?? opPoint?.radiatorReturnTemp;
+  const rtbPos = simRad?.rtbPos ?? opPoint?.rtbPos;
+  return (
+    <div className="mt-2 pt-2 border-t border-gray-100 space-y-2">
+      <label className="flex items-center gap-2 text-sm text-gray-700">
+        <input
+          type="checkbox"
+          className="nodrag"
+          checked={!!rf}
+          onChange={e => onUpdate({ returnFloor: e.target.checked ? { ...RETURN_FLOOR_DEFAULTS } : undefined })}
+        />
+        Rücklauf-Fußbodenheizung (gleicher Raum)
+      </label>
+      {rf && fd && (
+        <>
+          <p className="text-xs text-gray-400">
+            Das Rücklaufwasser des Heizkörpers durchströmt anschließend die Fläche.
+            Beide heizen diesen Raum; geregelt wird über das Heizkörperventil.
+          </p>
+          <FloorFieldsEditor fd={fd} onChange={setRf} simRad={simRad} opPoint={opPoint} />
+          {T_rad !== undefined && (
+            <div className="text-xs text-gray-600">
+              Vorlauf Fläche (= Rücklauf Heizkörper) <span className="tabular-nums">{T_rad.toFixed(1)}</span> °C
+            </div>
+          )}
+          <label className="flex items-center gap-2 text-sm text-gray-700 pt-1">
+            <input
+              type="checkbox"
+              className="nodrag"
+              checked={!!rtb?.enabled}
+              onChange={e => setRtb({ enabled: e.target.checked })}
+            />
+            Rücklauftemperaturbegrenzer (RTB)
+          </label>
+          {rtb?.enabled && (
+            <>
+              <Field label="Begrenzungstemperatur">
+                <NumInput value={rtb.setpoint} onChange={v => setRtb({ setpoint: v })} min={20} max={50} step={0.5} unit="°C" />
+              </Field>
+              <Field label="Proportionalbereich">
+                <NumInput value={rtb.pBandK} onChange={v => setRtb({ pBandK: v })} min={0.5} max={10} step={0.5} unit="K" />
+              </Field>
+              <Field label="kVs RTB-Ventil">
+                <NumInput value={rtb.kvs} onChange={v => setRtb({ kvs: v })} min={0.1} max={5} step={0.05} unit="m³/h" />
+              </Field>
+              <Field label="Trägheit Fühler">
+                <NumInput value={rtb.sensorTimeS} onChange={v => setRtb({ sensorTimeS: v })} min={0} max={1800} step={10} unit="s" />
+              </Field>
+              {rtbPos !== undefined && (
+                <div className="text-xs text-gray-600">
+                  RTB-Stellung <span className="tabular-nums">{Math.round(rtbPos * 100)}</span> %
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function RadiatorPanel({
   nodeId, data, onUpdate, supplyTemp, outsideTemp, globalParams,
 }: {
@@ -467,6 +658,8 @@ function RadiatorPanel({
   const hydraulics = useHydraulics();
   const opPoint = hydraulics?.radiatorFlows.find(r => r.nodeId === nodeId);
   const flowM3h_current = opPoint?.flowM3h;
+  const isFloor = isFloorHeating(data);
+  const control = valveControlOf(data);
 
   // Get actual room temperature from simulation timeline (same as hydraulics engine uses)
   const timeline = useTimeline();
@@ -514,7 +707,8 @@ function RadiatorPanel({
 
   // Build Q(flow) and T_RL(flow) curve using actual room temperature
   const T_room = roomTempActual;
-  const T_VL = supplyTemp;
+  // Vorlauf am Verbraucher: hinter einem Mischer gilt dessen Mischtemperatur
+  const T_VL = simRad?.supplyTemp ?? opPoint?.supplyTemp ?? supplyTemp;
   const Q_req = designHeatLoadW(data.roomHeatLoss, data.roomStartTemp, outsideTemp);
 
   // Heizlast: Q = Û · (T_Raum − T_außen), bezogen auf die **Starttemperatur** des
@@ -535,33 +729,40 @@ function RadiatorPanel({
   // (billige) Knotenauswahl und die Eingabefelder, das teure Diagramm zieht
   // unterbrechbar nach. Ohne diese Trennung blockierte der Recharts-Render
   // (41 Punkte × Bisection + SVG-Aufbau) genau die Rückmeldung auf den Klick.
+  // Kennlinie stationär (Fußbodenheizung: Estrich im Gleichgewicht); nur die
+  // für die Wärmeabgabe relevanten Felder, damit Eingaben in anderen Feldern
+  // das Diagramm nicht neu berechnen.
+  const emitterKey = isFloor
+    ? `floor|${data.floorArea}|${data.pipeSpacingCm}|${data.floorCoveringR}|${data.floorSystem}|${data.pipeCoverMm}`
+    : `rad|${data.nominalPower}|${data.exponent}|${JSON.stringify(data.returnFloor ?? null)}`;
   const curveInputs = useMemo(
-    () => ({ T_VL, T_room, nominalPower: data.nominalPower, exponent: data.exponent ?? 1.3 }),
-    [T_VL, T_room, data.nominalPower, data.exponent]
+    () => ({ T_VL, T_room, emitter: data, emitterKey }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [T_VL, T_room, emitterKey]
   );
   const curveIn = useDeferredValue(curveInputs);
 
   // Q(flow) und T_RL(flow), berechnet aus den aufgeschobenen Kurvenparametern.
   const { curveData, Q_current, T_RL_current } = useMemo(() => {
-    const { T_VL: tvl, T_room: troom, nominalPower, exponent } = curveIn;
+    const { T_VL: tvl, T_room: troom, emitter } = curveIn;
     if (!(tvl > troom + 2)) {
       return { curveData: [] as CurvePoint[], Q_current: undefined as number | undefined, T_RL_current: undefined as number | undefined };
     }
     const steps = 40;
     const curveData: CurvePoint[] = Array.from({ length: steps + 1 }, (_, i) => {
       const flow = 0.01 + (0.5 * i) / steps;
-      const result = computeRadiatorHeat(flow, tvl, troom, nominalPower, exponent);
+      const result = computeEmitterHeat(emitter, flow, tvl, troom);
       return {
         flow: Math.round(flow * 100) / 100,
-        Q: Math.round(result.heatW),
+        Q: Math.round(result.roomHeatW),
         T_RL: Math.round(result.returnTemp * 10) / 10,
       };
     });
     let Q_current: number | undefined;
     let T_RL_current: number | undefined;
     if (flowM3h_current !== undefined) {
-      const result = computeRadiatorHeat(flowM3h_current, tvl, troom, nominalPower, exponent);
-      Q_current = Math.round(result.heatW);
+      const result = computeEmitterHeat(emitter, flowM3h_current, tvl, troom);
+      Q_current = Math.round(result.roomHeatW);
       T_RL_current = Math.round(result.returnTemp * 10) / 10;
     }
     return { curveData, Q_current, T_RL_current };
@@ -581,15 +782,81 @@ function RadiatorPanel({
           />
         </Field>
       </Section>
-      <Section title="Heizkörper">
-        <Field label="Normleistung (75/65/20 °C)">
-          <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
+      <Section title="Heizfläche">
+        <Field label="Art">
+          <select
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+            value={isFloor ? 'floor' : 'radiator'}
+            onChange={e => {
+              if (e.target.value === 'floor') {
+                onUpdate({
+                  emitterType: 'floor',
+                  floorArea: data.floorArea ?? FLOOR_DEFAULTS.floorArea,
+                  pipeSpacingCm: data.pipeSpacingCm ?? FLOOR_DEFAULTS.pipeSpacingCm,
+                  floorCoveringR: data.floorCoveringR ?? FLOOR_DEFAULTS.floorCoveringR,
+                  screedThicknessCm: data.screedThicknessCm ?? FLOOR_DEFAULTS.screedThicknessCm,
+                  valveControl: data.valveControl ?? 'on-off',
+                });
+              } else {
+                onUpdate({ emitterType: undefined });
+              }
+            }}
+          >
+            <option value="radiator">Heizkörper (EN 442)</option>
+            <option value="floor">Fußbodenheizung (EN 1264)</option>
+          </select>
         </Field>
-        <Field label="Exponent n (EN 442)">
-          <NumInput value={data.exponent ?? 1.3} onChange={v => onUpdate({ exponent: v })} min={1.0} max={2.0} step={0.05} />
-        </Field>
+        {isFloor ? (
+          <>
+            <FloorFieldsEditor fd={data} onChange={onUpdate} simRad={simRad} opPoint={opPoint} />
+          </>
+        ) : (
+          <>
+            <Field label="Normleistung (75/65/20 °C)">
+              <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
+            </Field>
+            <Field label="Exponent n (EN 442)">
+              <NumInput value={data.exponent ?? 1.3} onChange={v => onUpdate({ exponent: v })} min={1.0} max={2.0} step={0.05} />
+            </Field>
+            <ReturnFloorEditor data={data} onUpdate={onUpdate} simRad={simRad} opPoint={opPoint} />
+          </>
+        )}
       </Section>
-      <Section title="Thermostatventil">
+      <Section title="Regelung">
+        <Field label="Regelart">
+          <select
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+            value={control}
+            onChange={e => onUpdate({ valveControl: e.target.value === 'thermostat' ? undefined : e.target.value })}
+          >
+            <option value="thermostat">Thermostatkopf (proportional)</option>
+            <option value="on-off">Raumthermostat + Stellantrieb (auf/zu)</option>
+            <option value="open">ungeregelt (Ventil offen)</option>
+          </select>
+        </Field>
+        {control === 'on-off' && (
+          <>
+            <Field label="Schaltdifferenz">
+              <NumInput value={data.thermostatHysteresisK ?? DEFAULT_THERMOSTAT_HYSTERESIS_K} onChange={v => onUpdate({ thermostatHysteresisK: v })} min={0} max={4} step={0.1} unit="K" />
+            </Field>
+            <Field label="Laufzeit Stellantrieb">
+              <NumInput value={data.actuatorRunTime ?? DEFAULT_ACTUATOR_RUN_TIME_S} onChange={v => onUpdate({ actuatorRunTime: v })} min={0} max={900} step={10} unit="s" />
+            </Field>
+            <p className="text-xs text-gray-400">
+              Auf unterhalb {(data.targetTemp - (data.thermostatHysteresisK ?? DEFAULT_THERMOSTAT_HYSTERESIS_K) / 2).toFixed(2)} °C,
+              zu oberhalb {(data.targetTemp + (data.thermostatHysteresisK ?? DEFAULT_THERMOSTAT_HYSTERESIS_K) / 2).toFixed(2)} °C.
+              Das Ventil arbeitet mit dem Voll-offen-kV der Voreinstellung.
+            </p>
+          </>
+        )}
+        {control === 'open' && (
+          <p className="text-xs text-gray-400">
+            Ventil dauerhaft offen – die Leistung regelt sich nur über den Selbstregeleffekt
+            (Abstand Heizfläche ↔ Raum) und die Vorlauftemperatur.
+          </p>
+        )}
+      </Section>
+      <Section title={isFloor ? 'Ventil (Heizkreisverteiler)' : 'Thermostatventil'}>
         <Field label="Zieltemperatur">
           <NumInput value={data.targetTemp} onChange={v => onUpdate({ targetTemp: v })} min={12} max={28} step={0.5} unit="°C" />
         </Field>
@@ -742,7 +1009,7 @@ function RadiatorPanel({
         </Section>
       )}
       {curveData.length > 0 && (
-        <Section title="Kennlinie (EN 442)">
+        <Section title={isFloor ? 'Kennlinie (EN 1264, stationär)' : 'Kennlinie (EN 442)'}>
           <p className="text-xs text-gray-400 -mt-1 mb-1">Q & T_RL über Volumenstrom bei T_VL={curveIn.T_VL.toFixed(0)} °C, T_Raum={curveIn.T_room.toFixed(1)} °C</p>
           <DeferredChartMount height={140}>
             <RadiatorCurveChart
@@ -1181,6 +1448,81 @@ function FlowBypassPanel({ data, onUpdate }: { data: FlowBypassData; onUpdate: (
   );
 }
 
+function MixerPanel({ nodeId, data, onUpdate }: { nodeId: string; data: MixerData; onUpdate: (p: Record<string, unknown>) => void }) {
+  const hyd = useHydraulics()?.mixers?.find(m => m.nodeId === nodeId);
+  const sim = useTimeline().point?.mixers?.find(m => m.nodeId === nodeId);
+  return (
+    <>
+      <Section title="Bezeichnung & Beschreibung">
+        <Field label="Bezeichnung">
+          <TextInput value={data.label} onChange={v => onUpdate({ label: v })} />
+        </Field>
+        <Field label="Beschreibung">
+          <TextareaInput value={data.description || ''} onChange={v => onUpdate({ description: v || undefined })}
+            placeholder="Optional" />
+        </Field>
+      </Section>
+      <Section title="Mischer">
+        <Field label="Soll-Vorlauftemperatur">
+          <NumInput value={data.targetTemp} onChange={v => onUpdate({ targetTemp: v })} min={20} max={80} step={0.5} unit="°C" />
+        </Field>
+        <Field label="kVs Mischventil (Primärseite)">
+          <NumInput value={data.valveKvs} onChange={v => onUpdate({ valveKvs: v })} min={0.1} max={40} step={0.1} unit="m³/h" />
+        </Field>
+        <Field label="Laufzeit Stellmotor (0 → 100 %)">
+          <NumInput value={data.actuatorTime} onChange={v => onUpdate({ actuatorTime: v })} min={0} max={900} step={10} unit="s" />
+        </Field>
+        <p className="text-xs text-gray-400">
+          Beimischschaltung: Aus dem Hauptkreis wird nur so viel Vorlauf gezogen, wie zum
+          Erreichen des Sollwerts nötig ist; der Rest kommt aus dem eigenen Rücklauf.
+          Reicht der Primärvorlauf nicht, öffnet der Mischer ganz.
+        </p>
+      </Section>
+      <Section title="Mischerkreispumpe">
+        <Field label="Betriebsart">
+          <select
+            className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+            value={data.pumpMode}
+            onChange={e => onUpdate({ pumpMode: e.target.value })}
+          >
+            <option value="constant-pressure">Konstantdruck (Δp-c)</option>
+            <option value="proportional-pressure">Proportionaldruck (Δp-v)</option>
+            <option value="constant-flow">Konstanter Volumenstrom</option>
+          </select>
+        </Field>
+        {data.pumpMode === 'constant-pressure' && (
+          <Field label="Förderdruck">
+            <NumInput value={paToMbar(data.pumpPressure)} onChange={v => onUpdate({ pumpPressure: mbarToPa(v) })} min={10} max={800} step={10} unit={MBAR} />
+          </Field>
+        )}
+        {data.pumpMode === 'proportional-pressure' && (
+          <Field label="Max. Förderhöhe">
+            <NumInput value={data.pumpMaxHead} onChange={v => onUpdate({ pumpMaxHead: v })} min={0.5} max={10} step={0.5} unit="m" />
+          </Field>
+        )}
+        {data.pumpMode !== 'constant-pressure' && (
+          <Field label={data.pumpMode === 'constant-flow' ? 'Volumenstrom' : 'Auslegungsvolumenstrom'}>
+            <NumInput value={data.pumpFlow} onChange={v => onUpdate({ pumpFlow: v })} min={0.05} max={10} step={0.05} unit="m³/h" />
+          </Field>
+        )}
+      </Section>
+      {hyd && (
+        <Section title="Betriebspunkt">
+          <div className="text-xs text-gray-600 space-y-0.5 tabular-nums">
+            <div>Primärvorlauf {(sim?.primarySupplyTemp ?? hyd.primarySupplyTemp).toFixed(1)} °C → Mischvorlauf <span className="font-medium text-red-600">{(sim?.supplyTemp ?? hyd.supplyTemp).toFixed(1)} °C</span></div>
+            <div>Rücklauf {(sim?.returnTemp ?? hyd.returnTemp).toFixed(1)} °C</div>
+            <div>Primär {(sim?.primaryFlowM3h ?? hyd.primaryFlowM3h).toFixed(3)} m³/h · Sekundär {(sim?.secondaryFlowM3h ?? hyd.secondaryFlowM3h).toFixed(3)} m³/h</div>
+            <div>Mischerstellung {((sim?.valvePos ?? hyd.valvePos) * 100).toFixed(0)} % · Leistung {((sim?.heatW ?? hyd.heatW) / 1000).toFixed(2)} kW</div>
+            {hyd.valvePos > 0.999 && hyd.supplyTemp < hyd.targetTemp - 0.5 && (
+              <div className="text-amber-700">Sollwert nicht erreichbar: Primärvorlauf zu kalt oder Mischventil zu klein.</div>
+            )}
+          </div>
+        </Section>
+      )}
+    </>
+  );
+}
+
 function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<PipeData>) => void }) {
   const currentZeta = data.zetaValue ?? 0;
   return (
@@ -1393,6 +1735,14 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
           <FlowBypassPanel
             key={selectedNode.id}
             data={selectedNode.data as FlowBypassData}
+            onUpdate={p => onUpdateNode(selectedNode.id, p)}
+          />
+        )}
+        {selectedNode?.type === 'mixer' && (
+          <MixerPanel
+            key={selectedNode.id}
+            nodeId={selectedNode.id}
+            data={selectedNode.data as MixerData}
             onUpdate={p => onUpdateNode(selectedNode.id, p)}
           />
         )}

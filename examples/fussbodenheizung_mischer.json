@@ -1,0 +1,303 @@
+{
+  "version": 1,
+  "name": "Fußbodenheizung mit Mischerkreis",
+  "nodes": [
+    {
+      "id": "source-0",
+      "type": "source",
+      "position": {
+        "x": 0,
+        "y": 100
+      },
+      "data": {
+        "label": "Wärmequelle",
+        "supplyTemp": 60
+      }
+    },
+    {
+      "id": "pump-0",
+      "type": "pump",
+      "position": {
+        "x": 160,
+        "y": 100
+      },
+      "data": {
+        "label": "Kesselkreispumpe",
+        "mode": "constant-pressure",
+        "constantPressure": 25000,
+        "constantFlow": 0.8,
+        "maxHead": 6,
+        "maxPower": 40,
+        "applyCurveLimit": false
+      }
+    },
+    {
+      "id": "tee-0",
+      "type": "tee",
+      "position": {
+        "x": 330,
+        "y": 110
+      },
+      "data": {
+        "label": "Verteiler"
+      }
+    },
+    {
+      "id": "radiator-bad",
+      "type": "radiator",
+      "position": {
+        "x": 460,
+        "y": -160
+      },
+      "data": {
+        "label": "Bad (Heizkörper + Rücklauf-FBH)",
+        "nominalPower": 1200,
+        "kVs": 0.4,
+        "targetTemp": 24,
+        "roomStartTemp": 18,
+        "roomHeatCapacity": 60,
+        "roomHeatLoss": 14,
+        "valveType": "OventropAV9",
+        "valvePreset": 1,
+        "externalHeatSourceIds": [],
+        "description": "Handtuchheizkörper; sein Rücklauf durchströmt danach 4 m² Fußbodenheizung im selben Raum (ungeregelt, RTB vorbereitet aber aus).",
+        "returnFloor": {
+          "floorArea": 4,
+          "pipeSpacingCm": 10,
+          "floorCoveringR": 0.01,
+          "screedThicknessCm": 5,
+          "screedStartTemp": 20,
+          "rtb": {
+            "enabled": false,
+            "setpoint": 35,
+            "pBandK": 2,
+            "kvs": 1.0,
+            "sensorTimeS": 120
+          }
+        }
+      }
+    },
+    {
+      "id": "mixer-0",
+      "type": "mixer",
+      "position": {
+        "x": 460,
+        "y": 130
+      },
+      "data": {
+        "label": "Mischerkreis FBH",
+        "targetTemp": 35,
+        "valveKvs": 2.5,
+        "actuatorTime": 120,
+        "pumpMode": "proportional-pressure",
+        "pumpPressure": 25000,
+        "pumpMaxHead": 4,
+        "pumpFlow": 0.5,
+        "description": "Beimischschaltung: Vorlauf 60 °C wird auf 35 °C gemischt."
+      }
+    },
+    {
+      "id": "tee-hkv",
+      "type": "tee",
+      "position": {
+        "x": 660,
+        "y": 160
+      },
+      "data": {
+        "label": "Heizkreisverteiler"
+      }
+    },
+    {
+      "id": "floor-wohnen",
+      "type": "radiator",
+      "position": {
+        "x": 820,
+        "y": -120
+      },
+      "data": {
+        "label": "Wohnen",
+        "emitterType": "floor",
+        "nominalPower": 0,
+        "kVs": 0.6,
+        "targetTemp": 21,
+        "roomStartTemp": 18,
+        "screedStartTemp": 21,
+        "roomHeatCapacity": 600,
+        "roomHeatLoss": 36,
+        "floorArea": 30,
+        "pipeSpacingCm": 15,
+        "floorCoveringR": 0.05,
+        "screedThicknessCm": 6.5,
+        "loopInnerDiameterMm": 12,
+        "valveControl": "on-off",
+        "thermostatHysteresisK": 0.5,
+        "actuatorRunTime": 180,
+        "valveType": "VerteilerGenerisch",
+        "valvePreset": 4,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "floor-kueche",
+      "type": "radiator",
+      "position": {
+        "x": 820,
+        "y": 130
+      },
+      "data": {
+        "label": "Küche",
+        "emitterType": "floor",
+        "nominalPower": 0,
+        "kVs": 0.6,
+        "targetTemp": 21,
+        "roomStartTemp": 18,
+        "screedStartTemp": 21,
+        "roomHeatCapacity": 240,
+        "roomHeatLoss": 15,
+        "floorArea": 12,
+        "pipeSpacingCm": 15,
+        "floorCoveringR": 0.01,
+        "screedThicknessCm": 6.5,
+        "loopInnerDiameterMm": 12,
+        "valveControl": "on-off",
+        "thermostatHysteresisK": 0.5,
+        "actuatorRunTime": 180,
+        "valveType": "VerteilerGenerisch",
+        "valvePreset": 2,
+        "externalHeatSourceIds": []
+      }
+    },
+    {
+      "id": "floor-flur",
+      "type": "radiator",
+      "position": {
+        "x": 820,
+        "y": 380
+      },
+      "data": {
+        "label": "Flur",
+        "emitterType": "floor",
+        "nominalPower": 0,
+        "kVs": 0.6,
+        "targetTemp": 21,
+        "roomStartTemp": 18,
+        "screedStartTemp": 21,
+        "roomHeatCapacity": 160,
+        "roomHeatLoss": 10,
+        "floorArea": 8,
+        "pipeSpacingCm": 20,
+        "floorCoveringR": 0.01,
+        "screedThicknessCm": 6.5,
+        "loopInnerDiameterMm": 12,
+        "valveControl": "on-off",
+        "thermostatHysteresisK": 0.5,
+        "actuatorRunTime": 180,
+        "valveType": "VerteilerGenerisch",
+        "valvePreset": 1,
+        "externalHeatSourceIds": []
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "pipe-0",
+      "source": "source-0",
+      "target": "pump-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 2
+      }
+    },
+    {
+      "id": "pipe-1",
+      "source": "pump-0",
+      "target": "tee-0",
+      "type": "pipe",
+      "data": {
+        "innerDiameter": 20,
+        "length": 4
+      }
+    },
+    {
+      "id": "pipe-2",
+      "source": "tee-0",
+      "target": "radiator-bad",
+      "type": "pipe",
+      "sourceHandle": "out",
+      "data": {
+        "innerDiameter": 15,
+        "length": 8
+      }
+    },
+    {
+      "id": "pipe-3",
+      "source": "tee-0",
+      "target": "mixer-0",
+      "type": "pipe",
+      "sourceHandle": "out",
+      "targetHandle": "in",
+      "data": {
+        "innerDiameter": 20,
+        "length": 3
+      }
+    },
+    {
+      "id": "pipe-4",
+      "source": "mixer-0",
+      "target": "tee-hkv",
+      "type": "pipe",
+      "sourceHandle": "out",
+      "data": {
+        "innerDiameter": 20,
+        "length": 2
+      }
+    },
+    {
+      "id": "pipe-5",
+      "source": "tee-hkv",
+      "target": "floor-wohnen",
+      "type": "pipe",
+      "sourceHandle": "out",
+      "data": {
+        "innerDiameter": 16,
+        "length": 1
+      }
+    },
+    {
+      "id": "pipe-6",
+      "source": "tee-hkv",
+      "target": "floor-kueche",
+      "type": "pipe",
+      "sourceHandle": "out",
+      "data": {
+        "innerDiameter": 16,
+        "length": 1
+      }
+    },
+    {
+      "id": "pipe-7",
+      "source": "tee-hkv",
+      "target": "floor-flur",
+      "type": "pipe",
+      "sourceHandle": "out",
+      "data": {
+        "innerDiameter": 16,
+        "length": 1
+      }
+    }
+  ],
+  "globalParams": {
+    "outsideTemp": -10,
+    "simDuration": 86400,
+    "timeStep": 60,
+    "valveActuatorTime": 600,
+    "designSupplyTemp": 60,
+    "kvsMaxDpRadiator": 10000,
+    "kvsMaxFlowRadiator": 0.5,
+    "kvsMinSpread": 10,
+    "kvsMinSpreadFloor": 5,
+    "kvsDesignDeviationK": 2,
+    "externalHeatSources": []
+  }
+}

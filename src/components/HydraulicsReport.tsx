@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import type { HydraulicResult } from '../engine/hydraulics';
-import type { HydraNode, RadiatorData, SourceData, BufferData, TeeData, GlobalParams } from '../types';
+import type { HydraNode, RadiatorData, SourceData, BufferData, TeeData, GlobalParams, MixerData } from '../types';
+import { isFloorHeating, floorPartOf } from '../engine/floorHeating';
 import { paToMbar, formatPressure } from '../utils/units';
 import { radiatorEquilibriumTemp, radiatorValveKv } from '../engine/hydraulics';
 
@@ -14,7 +15,10 @@ interface Props {
 export const HydraulicsReport = memo(function HydraulicsReport({
   hydraulicResult, nodes, globalParams, onClose,
 }: Props) {
-  const { radiatorFlows, totalFlowM3h, pumpPressurePa, nodeReturnTemps, nodePressures, junctionPressureLosses } = hydraulicResult;
+  const { totalFlowM3h, pumpPressurePa, nodeReturnTemps, nodePressures, junctionPressureLosses } = hydraulicResult;
+  // Nur Heizflächen (Mischer-Primärzweige und Überströmventile stehen nicht in der Tabelle)
+  const radiatorFlows = hydraulicResult.radiatorFlows.filter(r => nodes.find(n => n.id === r.nodeId)?.type === 'radiator');
+  const mixers = hydraulicResult.mixers ?? [];
   const supplyTemp =
     hydraulicResult.supplyTempUsed
     ?? (nodes.find(n => n.type === 'buffer')?.data as BufferData | undefined)?.bufferInitTemp
@@ -26,9 +30,17 @@ export const HydraulicsReport = memo(function HydraulicsReport({
 
   const totalNominalW = radiatorFlows.reduce((s, r) => {
     const d = nodes.find(n => n.id === r.nodeId)?.data as RadiatorData | undefined;
-    return s + (d?.nominalPower ?? 0);
+    return s + (d && !isFloorHeating(d) ? d.nominalPower ?? 0 : 0);
+  }, 0);
+  // Fußbodenflächen haben keine Normleistung (75/65/20 °C) – sie werden als
+  // Fläche ausgewiesen (eigenständige FBH und Rücklauf-FBH hinter Heizkörpern).
+  const totalFloorAreaM2 = radiatorFlows.reduce((s, r) => {
+    const d = nodes.find(n => n.id === r.nodeId)?.data as RadiatorData | undefined;
+    const f = d ? floorPartOf(d) : undefined;
+    return s + (f ? f.floorArea ?? 0 : 0);
   }, 0);
   const totalCalcW = radiatorFlows.reduce((s, r) => s + (r.heatW ?? 0), 0);
+  const hasMixers = mixers.length > 0;
 
   // Junctions with non-trivial pressure data
   const junctionNodes = nodes.filter(n => n.type === 'tee' && nodePressures.has(n.id));
@@ -57,7 +69,8 @@ export const HydraulicsReport = memo(function HydraulicsReport({
               <th className="px-3 py-1.5 font-medium border-b border-gray-200">Ventil<br/><span className="font-normal text-gray-400">Typ/Voreinst.</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">kV<br/><span className="font-normal text-gray-400">m³/h</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Volumenstrom<br/><span className="font-normal text-gray-400">m³/h</span></th>
-              <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Normleistung<br/><span className="font-normal text-gray-400">W</span></th>
+              {hasMixers && <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">T_VL<br/><span className="font-normal text-gray-400">°C</span></th>}
+              <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Normleistung<br/><span className="font-normal text-gray-400">W / Fläche</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">Leistung<br/><span className="font-normal text-gray-400">W</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">T_RL<br/><span className="font-normal text-gray-400">°C</span></th>
               <th className="px-3 py-1.5 font-medium border-b border-gray-200 text-right">T_Raum<br/><span className="font-normal text-gray-400">°C</span></th>
@@ -77,21 +90,42 @@ export const HydraulicsReport = memo(function HydraulicsReport({
               if (!d) return null;
               // Gleichgewichtstemperatur mit Ventilstellung: das Ventil öffnet,
               // wenn der Raum kälter wird – deshalb auch bei statisch 0 W gültig.
+              const supplyHere = r.supplyTemp ?? supplyTemp;
               const tEq = d.roomHeatLoss > 0 && r.availablePressurePa > 0
-                ? radiatorEquilibriumTemp(d, supplyTemp, r.availablePressurePa, globalParams.outsideTemp, d.roomHeatLoss)
+                ? radiatorEquilibriumTemp(d, supplyHere, r.availablePressurePa, globalParams.outsideTemp, d.roomHeatLoss)
                 : null;
               // Wirksamer kV-Wert bei der Raumtemperatur dieses Abgleichs
               const valveKv = radiatorValveKv(d, d.roomStartTemp);
               return (
                 <tr key={r.nodeId} className="border-t border-gray-100 hover:bg-gray-50">
-                  <td className="px-3 py-1 font-medium text-gray-700">{d.label}</td>
+                  <td className="px-3 py-1 font-medium text-gray-700">
+                    {r.circuitId && <span className="text-violet-500" title="hinter einem Mischerkreis">↳ </span>}
+                    {d.label}
+                  </td>
                   <td className="px-3 py-1 text-gray-500">
                     {d.valveType ? `${d.valveType} / ${d.valvePreset ?? '–'}` : '— (Altdaten)'}
                   </td>
                   <td className="px-3 py-1 text-right tabular-nums text-gray-600">{valveKv.toFixed(3)}</td>
                   <td className="px-3 py-1 text-right tabular-nums">{r.flowM3h.toFixed(3)}</td>
-                  <td className="px-3 py-1 text-right tabular-nums text-gray-500">{d.nominalPower}</td>
-                  <td className="px-3 py-1 text-right tabular-nums font-medium">{r.heatW != null ? Math.round(r.heatW) : '—'}</td>
+                  {hasMixers && <td className="px-3 py-1 text-right tabular-nums text-gray-500">{supplyHere.toFixed(1)}</td>}
+                  <td className="px-3 py-1 text-right tabular-nums text-gray-500">
+                    {isFloorHeating(d) ? `FBH ${d.floorArea ?? 15} m²` : d.nominalPower}
+                    {!isFloorHeating(d) && d.returnFloor && ` + FBH ${d.returnFloor.floorArea ?? 0} m²`}
+                    {r.rtbPos != null && <span className="text-gray-400" title="Stellung Rücklauftemperaturbegrenzer"> RTB {Math.round(r.rtbPos * 100)} %</span>}
+                    {r.surfaceTemp != null && (
+                      <span className={r.surfaceTemp > 29 ? 'text-red-600' : 'text-gray-400'} title="Oberflächentemperatur">
+                        {' '}({r.surfaceTemp.toFixed(1)} °C)
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-3 py-1 text-right tabular-nums font-medium">
+                    {r.heatW != null ? Math.round(r.heatW) : '—'}
+                    {r.heatW != null && r.radiatorHeatW != null && (
+                      <div className="text-[10px] font-normal text-gray-400 whitespace-nowrap" title="Anteil Heizkörper / Rücklauf-Fußbodenheizung">
+                        HK {Math.round(r.radiatorHeatW)} · FBH {Math.round(r.heatW - r.radiatorHeatW)}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-3 py-1 text-right tabular-nums">{r.returnTemp != null ? r.returnTemp.toFixed(1) : '—'}</td>
                   <td className="px-3 py-1 text-right tabular-nums text-gray-500">{d.roomStartTemp.toFixed(1)}</td>
                   <td className={`px-3 py-1 text-right tabular-nums ${tEq != null && tEq < d.targetTemp - 0.5 ? 'text-blue-600' : tEq != null && tEq > d.targetTemp + 0.5 ? 'text-red-500' : 'text-green-600'}`}>
@@ -104,11 +138,17 @@ export const HydraulicsReport = memo(function HydraulicsReport({
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-gray-300 bg-gray-50 font-semibold text-gray-700">
-              <td className="px-3 py-1.5">Gesamt</td>
+              <td className="px-3 py-1.5" title={hasMixers ? 'Volumenstrom der Hauptpumpe; die Kreise hinter dem Mischer werden von der Mischerpumpe versorgt' : undefined}>
+                {hasMixers ? 'Gesamt (Hauptkreis)' : 'Gesamt'}
+              </td>
               <td className="px-3 py-1.5 text-gray-400">—</td>
               <td className="px-3 py-1.5 text-right tabular-nums text-gray-400">—</td>
               <td className="px-3 py-1.5 text-right tabular-nums">{totalFlowM3h.toFixed(3)}</td>
-              <td className="px-3 py-1.5 text-right tabular-nums">{totalNominalW}</td>
+              {hasMixers && <td className="px-3 py-1.5" />}
+              <td className="px-3 py-1.5 text-right tabular-nums" title="Normleistung der Heizkörper; Fußbodenflächen haben keine Normleistung und werden als Fläche angegeben">
+                {totalNominalW}
+                {totalFloorAreaM2 > 0 && <span className="font-normal text-gray-500"> + {Math.round(totalFloorAreaM2 * 10) / 10} m² FBH</span>}
+              </td>
               <td className="px-3 py-1.5 text-right tabular-nums">{Math.round(totalCalcW)}</td>
               <td className="px-3 py-1.5 text-right tabular-nums text-gray-400">
                 {networkReturnTemp != null ? networkReturnTemp.toFixed(1) : '—'}
@@ -117,6 +157,47 @@ export const HydraulicsReport = memo(function HydraulicsReport({
             </tr>
           </tfoot>
         </table>
+
+        {/* Mischerkreise */}
+        {hasMixers && (
+          <>
+            <div className="px-3 pt-2 pb-1 text-xs font-bold text-gray-500 uppercase tracking-wider border-t border-gray-200 bg-gray-50">
+              Mischerkreise
+            </div>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="text-gray-500 text-left bg-gray-50">
+                  <th className="px-3 py-1 font-medium border-b border-gray-200">Bezeichnung</th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">VL primär → gemischt (Soll)<br/><span className="font-normal text-gray-400">°C</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">RL<br/><span className="font-normal text-gray-400">°C</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Primär / Sekundär<br/><span className="font-normal text-gray-400">m³/h</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Stellung<br/><span className="font-normal text-gray-400">%</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Pumpe<br/><span className="font-normal text-gray-400">mBar</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Leistung<br/><span className="font-normal text-gray-400">W</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {mixers.map(m => {
+                  const md = nodes.find(n => n.id === m.nodeId)?.data as MixerData | undefined;
+                  const missed = m.supplyTemp < m.targetTemp - 0.5;
+                  return (
+                    <tr key={m.nodeId} className="border-t border-gray-100 hover:bg-gray-50">
+                      <td className="px-3 py-1 font-medium text-gray-700">{md?.label ?? m.nodeId}</td>
+                      <td className={`px-3 py-1 text-right tabular-nums ${missed ? 'text-amber-700' : ''}`}>
+                        {m.primarySupplyTemp.toFixed(1)} → {m.supplyTemp.toFixed(1)} ({m.targetTemp.toFixed(1)})
+                      </td>
+                      <td className="px-3 py-1 text-right tabular-nums">{m.returnTemp.toFixed(1)}</td>
+                      <td className="px-3 py-1 text-right tabular-nums">{m.primaryFlowM3h.toFixed(3)} / {m.secondaryFlowM3h.toFixed(3)}</td>
+                      <td className="px-3 py-1 text-right tabular-nums">{(m.valvePos * 100).toFixed(0)}</td>
+                      <td className="px-3 py-1 text-right tabular-nums">{paToMbar(m.pumpPressurePa).toFixed(0)}</td>
+                      <td className="px-3 py-1 text-right tabular-nums">{Math.round(m.heatW)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
+        )}
 
         {/* Junction table — only shown when junctions are in the solved network */}
         {junctionNodes.length > 0 && (

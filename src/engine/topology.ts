@@ -71,6 +71,10 @@ export function terminalsOf(node: HydraNode): Terminal[] {
       return [t('in', 'in'), t('rl-out', 'out', 'rl')];
     case 'flow-bypass':
       return [t('in', 'in')];
+    case 'mixer':
+      // Primärvorlauf ein (links), gemischter Vorlauf aus (rechts). Der
+      // Mischerrücklauf ist wie beim Heizkörper implizit.
+      return [t('in', 'in'), t('out', 'out')];
   }
 }
 
@@ -187,7 +191,8 @@ export type TopologyWarningCode =
   | 'return-edge-in-supply-path'
   | 'rl-chain-branched'
   | 'generator-cold-in-unconnected'
-  | 'generator-pump-params-ineffective';
+  | 'generator-pump-params-ineffective'
+  | 'mixer-nested';
 
 export interface TopologyWarning {
   code: TopologyWarningCode;
@@ -340,6 +345,8 @@ function forwardOutHandles(node: HydraNode, enteredPortId: string | null | undef
   switch (node.type) {
     case 'tee':
       return ['a', 'b', 'out', null];
+    case 'mixer':
+      return ['out', null];
     case 'pump': {
       const pair = portPairsOf(node)[0];
       return [pair.outId, null];
@@ -614,6 +621,40 @@ export function discoverTopology(
     const fed = info.some(i => i.edge.target === node.id && i.edge.targetHandle === 'sec-bot');
     if (!fed && result.driverNodeId !== null) {
       result.implicitReturnPorts.push({ nodeId: node.id, portId: 'sec-bot' });
+    }
+  }
+
+  // ── Warnung: Mischerkreis hinter einem Mischerkreis ───────────────────────
+  // Der Solver behandelt nur eine Mischerebene; ein nachgeschalteter Mischer
+  // wird wie eine einfache Durchleitung gerechnet.
+  {
+    const mixerIds = new Set(nodes.filter(n => n.type === 'mixer').map(n => n.id));
+    if (mixerIds.size > 1) {
+      const below = (start: string): Set<string> => {
+        const seen = new Set<string>();
+        const stack = [start];
+        while (stack.length) {
+          const cur = stack.pop()!;
+          for (const i of info) {
+            if (i.edge.source !== cur || !result.treeEdgeIds.has(i.edge.id)) continue;
+            if (seen.has(i.edge.target)) continue;
+            seen.add(i.edge.target);
+            stack.push(i.edge.target);
+          }
+        }
+        return seen;
+      };
+      for (const id of mixerIds) {
+        const nested = [...below(id)].filter(x => mixerIds.has(x));
+        for (const inner of nested) {
+          warnings.push(emptyWarn(
+            'mixer-nested',
+            'Mischerkreis hinter einem Mischerkreis: Der nachgeschaltete Mischer wird ' +
+            'nur als Durchleitung gerechnet (eine Mischerebene wird unterstützt).',
+            [inner], []
+          ));
+        }
+      }
     }
   }
 

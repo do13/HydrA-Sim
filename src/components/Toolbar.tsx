@@ -12,6 +12,8 @@ const NODE_ITEMS: { kind: HydraNodeKind; label: string; icon: string; colorCls: 
   { kind: 'pump',           label: 'Pumpe',            icon: '⚙️', colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
   { kind: 'tee',            label: 'Junction',         icon: '◇',  colorCls: 'bg-gray-100 border-gray-300 text-gray-700 hover:bg-gray-200' },
   { kind: 'radiator',       label: 'Heizkörper',       icon: '▦',  colorCls: 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100' },
+  { kind: 'floor-heating',  label: 'Fußbodenheizung',  icon: '≋',  colorCls: 'bg-orange-50 border-orange-300 text-orange-700 hover:bg-orange-100' },
+  { kind: 'mixer',          label: 'Mischerkreis',     icon: '⋈',  colorCls: 'bg-violet-50 border-violet-300 text-violet-700 hover:bg-violet-100' },
   { kind: 'flow-bypass',    label: 'Überströmventil',  icon: '↩',  colorCls: 'bg-teal-50 border-teal-300 text-teal-700 hover:bg-teal-100' },
 ];
 
@@ -159,6 +161,13 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
           value={globalParams.kvsMinSpread}
           onChange={v => onUpdateGlobal({ kvsMinSpread: v })}
           min={1} max={30} step={0.5}
+          unit="K"
+        />
+        <NumField
+          label="Min. Spreizung Fußbodenheizung"
+          value={globalParams.kvsMinSpreadFloor ?? 5}
+          onChange={v => onUpdateGlobal({ kvsMinSpreadFloor: v })}
+          min={1} max={15} step={0.5}
           unit="K"
         />
         <button

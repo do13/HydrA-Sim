@@ -1,5 +1,7 @@
-import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData, HeatGeneratorData } from '../types';
-import { computeRadiatorHeat, computeEquilibriumRoomTemp } from './thermodynamics';
+import type { HydraNode, PipeEdgeData, PipeData, PipeRail, RadiatorData, PumpData, BufferData, FlowBypassData, HeatGeneratorData, MixerData, ValveControl, RtbData } from '../types';
+import { computeEquilibriumRoomTemp } from './thermodynamics';
+import { computeEmitterHeat } from './emitter';
+import { floorParams, floorPartOf, hasReturnFloor } from './floorHeating';
 import { discoverTopology, type TopologyInfo } from './topology';
 import { computePrimaryFlow } from './bufferStorage';
 import {
@@ -113,6 +115,12 @@ function valveKvR(kVm3h: number): number {
   return 1e5 / (kVm3s * kVm3s);
 }
 
+/**
+ * Widerstand eines dicht geschlossenen Ventils [Pa/(m³/s)²] – entspricht
+ * `valveKvR(0)` (kV-Untergrenze 1e-9), praktisch kein Durchfluss.
+ */
+const CLOSED_R = valveKvR(0);
+
 function valveR(kVs: number, position: number): number {
   return valveKvR(kVs * Math.min(1, Math.max(0, position)));
 }
@@ -136,11 +144,91 @@ export function valveDeviation(data: RadiatorData, roomTemp: number): number {
  * Proportionalbereich (früheres Verhalten, damit gespeicherte Netze und
  * Beispiele unverändert bleiben).
  */
-export function radiatorValveKv(data: RadiatorData, roomTemp: number): number {
+export function radiatorValveKv(data: RadiatorData, roomTemp: number, actuatorPos?: number): number {
+  const control = valveControlOf(data);
+  if (control !== 'thermostat') {
+    return radiatorValveOpenKv(data) * switchedValvePos(data, roomTemp, actuatorPos);
+  }
   const insert = getValveInsert(data.valveType);
   const deviation = valveDeviation(data, roomTemp);
   if (insert) return valveKvsAt(insert, data.valvePreset ?? insert.presetCount, deviation);
   return Math.max(0, data.kVs) * thermostatPos(data, roomTemp);
+}
+
+/** Regelart des Ventils (Standard: Thermostatkopf). */
+export function valveControlOf(data: RadiatorData): ValveControl {
+  return data.valveControl ?? 'thermostat';
+}
+
+/** Standard-Schaltdifferenz des Raumthermostats [K]. */
+export const DEFAULT_THERMOSTAT_HYSTERESIS_K = 0.5;
+/** Standard-Laufzeit eines thermischen Stellantriebs [s]. */
+export const DEFAULT_ACTUATOR_RUN_TIME_S = 180;
+
+/**
+ * kV-Wert [m³/h] des vollständig geöffneten Ventils: mit Ventileinsatz der
+ * Voll-offen-Wert der eingestellten Voreinstellung, sonst `kVs`.
+ * Maßgebend bei Stellantrieb (auf/zu) und bei ungeregeltem Betrieb.
+ */
+export function radiatorValveOpenKv(data: RadiatorData): number {
+  const insert = getValveInsert(data.valveType);
+  if (insert) return valveKvsAt(insert, data.valvePreset ?? insert.presetCount, insert.fullOpenDeviationK);
+  return Math.max(0, data.kVs);
+}
+
+/**
+ * Stellung 0..1 eines geschalteten (auf/zu) bzw. ungeregelten Ventils.
+ *
+ * - `open`: immer 1
+ * - `on-off`: Stellung des Stellantriebs aus der Simulation; ohne Vorgabe
+ *   (statischer Abgleich) offen, solange der Raum unter dem Sollwert liegt.
+ */
+export function switchedValvePos(data: RadiatorData, roomTemp: number, actuatorPos?: number): number {
+  if (valveControlOf(data) === 'open') return 1;
+  if (actuatorPos !== undefined) return Math.min(1, Math.max(0, actuatorPos));
+  return roomTemp < data.targetTemp ? 1 : 0;
+}
+
+/**
+ * Widerstand [Pa/(m³/s)²] des Fußbodenheizkreises (Rohrschlange inkl.
+ * Anbindung) – auch der Rücklauf-Fußbodenheizung eines Heizkörpers; 0 bei
+ * reinen Heizkörpern. Liegt in Reihe zum Ventil.
+ */
+export function emitterLoopR(data: RadiatorData): number {
+  const floor = floorPartOf(data);
+  if (!floor) return 0;
+  const p = floorParams(floor);
+  return pipeR({ length: p.loopLengthM, innerDiameter: p.loopInnerDiameterMm } as PipeData, 'vl');
+}
+
+/** Aktiver Rücklauftemperaturbegrenzer der Rücklauf-Fußbodenheizung (sonst `undefined`). */
+export function rtbOf(data: RadiatorData): RtbData | undefined {
+  if (!hasReturnFloor(data)) return undefined;
+  const rtb = data.returnFloor?.rtb;
+  return rtb?.enabled ? rtb : undefined;
+}
+
+/**
+ * Öffnung 0..1 des RTB bei gegebener (gefühlter) Rücklauftemperatur:
+ * proportional, offen unterhalb `setpoint − pBand/2`, zu oberhalb `setpoint + pBand/2`.
+ */
+export function rtbOpening(rtb: RtbData, returnTemp: number): number {
+  const band = rtb.pBandK > 0 ? rtb.pBandK : 2;
+  return Math.min(1, Math.max(0, 0.5 + (rtb.setpoint - returnTemp) / band));
+}
+
+/**
+ * Reihenwiderstand hinter dem Heizkörperventil [Pa/(m³/s)²]: Heizkreisrohr der
+ * Fußbodenheizung + RTB (bei Stellung `rtbPos`, Standard voll offen).
+ */
+export function emitterSeriesR(data: RadiatorData, rtbPos = 1): number {
+  const rtb = rtbOf(data);
+  let R = emitterLoopR(data);
+  if (rtb) {
+    const kv = Math.max(0, rtb.kvs) * Math.min(1, Math.max(0, rtbPos));
+    R += kv > 0 ? valveKvR(kv) : CLOSED_R;
+  }
+  return R;
 }
 
 /**
@@ -150,7 +238,8 @@ export function radiatorValveKv(data: RadiatorData, roomTemp: number): number {
  * bezogen (ΔT ≥ 4 K ⇒ 1). Ohne Ventileinsatz: linearer Hub aus dem
  * Proportionalbereich (früheres Verhalten).
  */
-export function radiatorValveOpening(data: RadiatorData, roomTemp: number): number {
+export function radiatorValveOpening(data: RadiatorData, roomTemp: number, actuatorPos?: number): number {
+  if (valveControlOf(data) !== 'thermostat') return switchedValvePos(data, roomTemp, actuatorPos);
   const insert = getValveInsert(data.valveType);
   const deviation = valveDeviation(data, roomTemp);
   if (insert) return valveRelativeOpening(insert, data.valvePreset ?? insert.presetCount, deviation);
@@ -171,11 +260,17 @@ export function radiatorValveOpening(data: RadiatorData, roomTemp: number): numb
  * Durchfluss nur bei ausreichendem Vordruck wirklich begrenzt; sonst gilt die
  * Reihenschaltung aus Einsatz und vorgeschaltetem Element.
  */
-export function radiatorRegulatedFlow(data: RadiatorData, roomTemp: number): number | undefined {
+export function radiatorRegulatedFlow(data: RadiatorData, roomTemp: number, actuatorPos?: number): number | undefined {
   if (data.disabled) return 0;
   const insert = getValveInsert(data.valveType);
   if (!insert || !insert.regulatedDpPa) return undefined;
-  return valveRegulatedFlowM3h(insert, data.valvePreset ?? insert.presetCount, valveDeviation(data, roomTemp));
+  const preset = data.valvePreset ?? insert.presetCount;
+  if (valveControlOf(data) !== 'thermostat') {
+    // Geschaltetes Ventil: Reglergrenze bei voll geöffnetem Einsatz × Hub
+    const full = valveRegulatedFlowM3h(insert, preset, insert.fullOpenDeviationK) ?? 0;
+    return full * switchedValvePos(data, roomTemp, actuatorPos);
+  }
+  return valveRegulatedFlowM3h(insert, preset, valveDeviation(data, roomTemp));
 }
 
 /**
@@ -195,9 +290,13 @@ export function radiatorFlowAtRoomTemp(
   data: RadiatorData,
   availablePressurePa: number,
   roomTemp: number,
+  rtbPos = 1,
 ): number {
   const kV = radiatorValveKv(data, roomTemp);
-  const flowM3h = kV * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
+  const dp = Math.max(0, availablePressurePa);
+  // Ventil und (bei Fußbodenheizung) Heizkreisrohr bzw. RTB liegen in Reihe
+  const R = kV > 0 ? valveKvR(kV) + emitterSeriesR(data, rtbPos) : Infinity;
+  const flowM3h = Number.isFinite(R) ? Math.sqrt(dp / R) * 3600 : 0;
   const capM3h = radiatorRegulatedFlow(data, roomTemp);
   return capM3h === undefined ? flowM3h : Math.min(flowM3h, capM3h);
 }
@@ -210,8 +309,37 @@ export function radiatorHeatAtRoomTemp(
   roomTemp: number,
 ): number {
   if (data.disabled) return 0;
-  const flowM3h = radiatorFlowAtRoomTemp(data, availablePressurePa, roomTemp);
-  return computeRadiatorHeat(flowM3h, supplyTemp, roomTemp, data.nominalPower, data.exponent as number | undefined).heatW;
+  const rtb = rtbOf(data);
+  if (!rtb) {
+    const flowM3h = radiatorFlowAtRoomTemp(data, availablePressurePa, roomTemp);
+    // Stationär: an den Raum abgegebene Leistung (Fußbodenheizung: Estrich im Gleichgewicht)
+    return computeEmitterHeat(data, flowM3h, supplyTemp, roomTemp).roomHeatW;
+  }
+  // RTB: Stellung und Rücklauftemperatur hängen voneinander ab (Fixpunkt)
+  const pos = solveRtbPosition(rtb, p => {
+    const flow = radiatorFlowAtRoomTemp(data, availablePressurePa, roomTemp, p);
+    return computeEmitterHeat(data, flow, supplyTemp, roomTemp).returnTemp;
+  });
+  const flowM3h = radiatorFlowAtRoomTemp(data, availablePressurePa, roomTemp, pos);
+  return computeEmitterHeat(data, flowM3h, supplyTemp, roomTemp).roomHeatW;
+}
+
+/**
+ * Stationäre RTB-Stellung: Stellung p, bei der die Öffnung zur sich einstellenden
+ * Rücklauftemperatur passt – `p = rtbOpening(T_RL(p))`. Die rechte Seite steigt
+ * mit p (mehr Durchfluss ⇒ wärmerer Rücklauf ⇒ weniger Öffnung) monoton
+ * fallend, die Lösung ist eindeutig und wird per Bisektion gefunden.
+ */
+export function solveRtbPosition(rtb: RtbData, returnTempAt: (pos: number) => number): number {
+  const g = (p: number) => rtbOpening(rtb, returnTempAt(p)) - p;
+  if (g(1) >= 0) return 1;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (g(mid) > 0) lo = mid; else hi = mid;
+    if (hi - lo < 1e-5) break;
+  }
+  return (lo + hi) / 2;
 }
 
 /**
@@ -307,6 +435,22 @@ interface TreeCtx {
    * Volumenstrom begrenzt (siehe `solveHydraulics`).
    */
   valveROverrides?: ReadonlyMap<string, number>;
+  /** RTB-Stellungen je Heizkörper (fehlt = voll offen). */
+  rtbPositions?: ReadonlyMap<string, number>;
+  /** Mischerkreise, die beim Aufbau gefunden wurden (Primär-Blatt + Sekundärbaum). */
+  mixers: MixerCircuit[];
+  /** > 0, solange der Aufbau unterhalb eines Mischers läuft. */
+  mixerDepth: number;
+}
+
+/** Mischerkreis im Baum: primärseitig ein Blatt, sekundärseitig ein eigener Baum. */
+interface MixerCircuit {
+  nodeId: string;
+  data: MixerData;
+  /** Primärseite: Mischventil, Volumenstrom auf den Bedarf begrenzt. */
+  leaf: LeafNode;
+  /** Sekundärseite: von der Mischerpumpe getriebener Kreis. */
+  secondary: JunctionNode;
 }
 
 function buildSubtree(
@@ -326,6 +470,22 @@ function buildSubtree(
     const roomTemp = temps.get(nodeId) ?? d.roomStartTemp;
     if (d.disabled) return { kind: 'leaf', nodeId, R_valve: 1e15 };
 
+    // Reihenwiderstand: Heizkreisrohr (Fußbodenheizung) + RTB in seiner Stellung
+    const loopR = emitterSeriesR(d, ctx.rtbPositions?.get(nodeId) ?? 1);
+    if (valveControlOf(d) !== 'thermostat') {
+      // Stellantrieb (auf/zu) oder ungeregelt: Stellung aus der Simulation
+      // (`valvePositions`), sonst statisch aus der Raumtemperatur.
+      const pos = switchedValvePos(d, roomTemp, valvePos?.get(nodeId));
+      const kv = radiatorValveOpenKv(d) * pos;
+      const override = ctx.valveROverrides?.get(nodeId);
+      return {
+        kind: 'leaf',
+        nodeId,
+        R_valve: override ?? (kv > 0 ? valveKvR(kv) + loopR : CLOSED_R),
+        regulatedFlowM3h: radiatorRegulatedFlow(d, roomTemp, pos),
+      };
+    }
+
     const insert = getValveInsert(d.valveType);
     if (insert) {
       // Mit Ventileinsatz bestimmt die Kennlinie den kV-Wert – ausgewertet an der
@@ -339,14 +499,40 @@ function buildSubtree(
       return {
         kind: 'leaf',
         nodeId,
-        R_valve: override ?? valveKvR(radiatorValveKv(d, sensed)),
+        R_valve: override ?? (valveKvR(radiatorValveKv(d, sensed)) + loopR),
         regulatedFlowM3h: radiatorRegulatedFlow(d, sensed),
       };
     }
 
     // Eine von außen vorgegebene Ventilstellung gilt nur für Altdaten und Bypass.
     const pos = valvePos?.get(nodeId) ?? thermostatPos(d, roomTemp);
-    return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) };
+    return { kind: 'leaf', nodeId, R_valve: valveR(d.kVs, pos) + loopR };
+  }
+  if (node.type === 'mixer') {
+    const outEdges = ctx.edges.filter(e => e.source === nodeId && ctx.treeEdgeIds.has(e.id));
+    ctx.mixerDepth++;
+    const branches: Branch[] = [];
+    for (const e of outEdges) {
+      const d = buildSubtree(e.target, ctx, temps, valvePos, visited);
+      if (d) {
+        const pd = e.data as PipeData;
+        branches.push({ edgeId: e.id, R_pipe: pipeR(pd, ctx.railOf(e.id)), capWh: pipeCapWh(pd, ctx.railOf(e.id)), downstream: d });
+      }
+    }
+    ctx.mixerDepth--;
+    const secondary: JunctionNode = {
+      kind: 'junction', nodeId, zetaValue: 0, kvsR: 0, staticPressurePa: 0,
+      R_parallel: parallelR(branches), R_self: 0, branches,
+    };
+    // Mischer hinter einem Mischer: nur Durchleitung (siehe Topologie-Warnung)
+    if (ctx.mixerDepth > 0) return secondary;
+    const md = node.data as MixerData;
+    const leaf: LeafNode = {
+      kind: 'leaf', nodeId,
+      R_valve: ctx.valveROverrides?.get(nodeId) ?? valveKvR(Math.max(0.01, md.valveKvs ?? 2.5)),
+    };
+    ctx.mixers.push({ nodeId, data: md, leaf, secondary });
+    return leaf;
   }
   if (node.type === 'flow-bypass') {
     const d = node.data as FlowBypassData;
@@ -465,7 +651,58 @@ export interface RadiatorFlow {
   pressureDropPa: number;      // = availablePressurePa for terminal node
   upstreamPipeCapWh: number;   // water thermal mass upstream of this radiator
   returnTemp?: number;
-  heatW?: number;              // actual heat output at current conditions
+  heatW?: number;              // actual heat output at current conditions (water side)
+  /** An den Raum abgegebene Leistung [W] (Fußbodenheizung: ≠ heatW, Estrich puffert). */
+  roomHeatW?: number;
+  /** Vorlauftemperatur am Eintritt dieses Verbrauchers [°C] (hinter einem Mischer: Mischtemperatur). */
+  supplyTemp?: number;
+  /** Fußbodenheizung: Estrichtemperatur [°C]. */
+  screedTemp?: number;
+  /** Fußbodenheizung: Oberflächentemperatur [°C]. */
+  surfaceTemp?: number;
+  /** Rücklauf-Fußbodenheizung: Heizkörperrücklauf = Vorlauf der Fläche [°C]. */
+  radiatorReturnTemp?: number;
+  /** Rücklauf-Fußbodenheizung: Leistung des Heizkörpers allein [W] (Rest: Fläche). */
+  radiatorHeatW?: number;
+  /** RTB-Stellung 0..1 (nur mit aktivem RTB). */
+  rtbPos?: number;
+  /** Volumenstrom-Grenze eines Differenzdruckreglers bzw. Mischerbedarfs [m³/h]. */
+  regulatedFlowM3h?: number;
+  /** Mischerkreis, in dem der Verbraucher liegt (fehlt = Hauptkreis). */
+  circuitId?: string;
+}
+
+/** Ergebnis eines Mischerkreises. */
+export interface MixerResult {
+  nodeId: string;
+  /** Primärvorlauf am Mischer [°C]. */
+  primarySupplyTemp: number;
+  /** Gemischte Vorlauftemperatur des Sekundärkreises [°C]. */
+  supplyTemp: number;
+  /** Soll-Vorlauftemperatur [°C]. */
+  targetTemp: number;
+  /** Rücklauftemperatur des Sekundärkreises [°C] (geht auch in den Primärrücklauf). */
+  returnTemp: number;
+  /** Aus dem Primärkreis gezogener Volumenstrom [m³/h]. */
+  primaryFlowM3h: number;
+  /** Volumenstrom der Mischerpumpe [m³/h]. */
+  secondaryFlowM3h: number;
+  /** Tatsächlicher Primäranteil Q_prim / Q_sek (0..1). */
+  primaryFraction: number;
+  /** Vorgegebener Primäranteil (Mischerstellung) 0..1. */
+  valvePos: number;
+  /** Förderdruck der Mischerpumpe [Pa]. */
+  pumpPressurePa: number;
+  /** An die Sekundärseite übertragene Leistung [W]. */
+  heatW: number;
+}
+
+/** Zustand eines Mischers aus der Simulation. */
+export interface MixerState {
+  /** Mischerstellung = gewünschter Primäranteil 0..1. */
+  valvePos: number;
+  /** Rücklauftemperatur des Sekundärkreises aus dem letzten Schritt [°C]. */
+  returnTemp?: number;
 }
 
 export interface HydraulicResult {
@@ -490,6 +727,8 @@ export interface HydraulicResult {
   outsideTemp?: number;
   /** Supply temperature used for this solve [°C] – set by the application layer. */
   supplyTempUsed?: number;
+  /** Mischerkreise (Betriebspunkt). */
+  mixers?: MixerResult[];
   error?: string;
 }
 
@@ -504,6 +743,12 @@ interface SolveState {
   supplyTemp: number;
   radiatorTemps: Map<string, number>;
   allNodes: HydraNode[];
+  /** Estrichtemperaturen der Fußbodenheizungen (Simulation); fehlt = stationär. */
+  screedTemps?: Map<string, number>;
+  /** Mischerkreis, der gerade verteilt wird. */
+  circuitId?: string;
+  /** RTB-Stellungen (fehlt = voll offen). */
+  rtbPositions?: ReadonlyMap<string, number>;
 }
 
 function distribute(branch: Branch, availDp: number, s: SolveState, accCap: number): void {
@@ -534,16 +779,28 @@ function distributeNode(
     const flowM3h = Q * 3600;
     let returnTemp: number | undefined;
     let heatW: number | undefined;
+    let roomHeatW: number | undefined;
+    let screedTemp: number | undefined;
+    let surfaceTemp: number | undefined;
+    let radiatorReturnTemp: number | undefined;
+    let radiatorHeatW: number | undefined;
+    let rtbPos: number | undefined;
     // Only compute heat/return for actual radiator nodes; bypasses pass water through
     const leafNode = s.allNodes.find(n => n.id === node.nodeId);
     if (leafNode?.type === 'radiator') {
       const d = leafNode.data as RadiatorData;
       const roomTemp = s.radiatorTemps.get(node.nodeId) ?? d.roomStartTemp;
-      const heat = computeRadiatorHeat(flowM3h, s.supplyTemp, roomTemp, d.nominalPower, (d.exponent as number | undefined));
+      const heat = computeEmitterHeat(d, flowM3h, s.supplyTemp, roomTemp, s.screedTemps?.get(node.nodeId));
       returnTemp = heat.returnTemp;
       heatW = heat.heatW;
+      roomHeatW = heat.roomHeatW;
+      screedTemp = heat.screedTemp;
+      surfaceTemp = heat.surfaceTemp;
+      radiatorReturnTemp = heat.radiatorReturnTemp;
+      radiatorHeatW = heat.radiatorHeatW;
+      if (rtbOf(d)) rtbPos = s.rtbPositions?.get(node.nodeId) ?? 1;
     }
-    returnTemp ??= s.supplyTemp; // bypass / unknown: adiabatic pass-through
+    returnTemp ??= s.supplyTemp; // bypass / mixer / unknown: adiabatic pass-through (Mischer: später gesetzt)
     s.radiatorFlows.push({
       nodeId: node.nodeId,
       flowM3h,
@@ -552,6 +809,15 @@ function distributeNode(
       upstreamPipeCapWh: accCap,
       returnTemp,
       heatW,
+      roomHeatW,
+      supplyTemp: s.supplyTemp,
+      screedTemp,
+      surfaceTemp,
+      radiatorReturnTemp,
+      radiatorHeatW,
+      rtbPos,
+      regulatedFlowM3h: node.regulatedFlowM3h,
+      circuitId: s.circuitId,
     });
     return;
   }
@@ -585,7 +851,7 @@ const EMPTY_OVERRIDES: ReadonlyMap<string, number> = new Map();
  * Nur dann ist die Fixpunkt-Iteration nötig; alle anderen Netze werden wie bisher
  * in einem Durchgang gelöst.
  */
-function regulatedRadiators(nodes: HydraNode[]): Map<string, RadiatorData> {
+export function regulatedRadiators(nodes: HydraNode[]): Map<string, RadiatorData> {
   const map = new Map<string, RadiatorData>();
   for (const n of nodes) {
     if (n.type !== 'radiator') continue;
@@ -615,19 +881,13 @@ function regulatedRadiators(nodes: HydraNode[]): Map<string, RadiatorData> {
  */
 function nextValveROverrides(
   result: HydraulicResult,
-  regulated: Map<string, RadiatorData>,
-  radiatorTemps: Map<string, number>,
-  thermostatTemps: Map<string, number> | undefined,
   current: ReadonlyMap<string, number>,
 ): { next: Map<string, number>; changed: boolean } {
   const next = new Map<string, number>();
-  for (const [nodeId, d] of regulated) {
-    const roomTemp = radiatorTemps.get(nodeId) ?? d.roomStartTemp;
-    const sensed = thermostatTemps?.get(nodeId) ?? roomTemp;
-    const capM3h = radiatorRegulatedFlow(d, sensed);
+  for (const flow of result.radiatorFlows) {
+    const nodeId = flow.nodeId;
+    const capM3h = flow.regulatedFlowM3h;
     if (capM3h === undefined || capM3h <= 0) continue;
-    const flow = result.radiatorFlows.find(f => f.nodeId === nodeId);
-    if (!flow) continue;
     // Nur wenn der Regler greift (bzw. genau an der Grenze liegt), wird gedrosselt.
     if (flow.flowM3h < capM3h - 1e-9) continue;
     const Q = capM3h / 3600;
@@ -672,16 +932,77 @@ export function solveHydraulics(
     generatorFlow?: number; // m³/h – used when heat-generator acts as circuit pump
     /** Anhebung des Erzeugerpumpen-Sollwerts in % (z. B. Abtauvorgang). */
     generatorPumpBoostPercent?: number;
+    /** Estrichtemperaturen der Fußbodenheizungen (Simulation); fehlt = stationär. */
+    screedTemps?: Map<string, number>;
+    /** Mischerstellungen (Simulation); fehlt = ideal geregelt (statischer Abgleich). */
+    mixerStates?: Map<string, MixerState>;
+    /**
+     * RTB-Stellungen je Heizkörper (Simulation). Fehlt die Angabe, wird die
+     * stationäre Stellung iterativ bestimmt (statischer Abgleich).
+     */
+    rtbPositions?: Map<string, number>;
   }
 ): HydraulicResult {
-  const regulated = regulatedRadiators(nodes);
-  if (regulated.size === 0) return solveCore(nodes, edges, radiatorTemps, options, EMPTY_OVERRIDES);
+  const rtbNodes = nodes.filter(n => n.type === 'radiator' && !(n.data as RadiatorData).disabled
+    && rtbOf(n.data as RadiatorData));
+  if (rtbNodes.length === 0 || options?.rtbPositions) {
+    return solveWithOverrides(nodes, edges, radiatorTemps, options);
+  }
+  return solveStaticRtb(nodes, edges, radiatorTemps, options ?? {}, rtbNodes.map(n => n.id));
+}
 
+/**
+ * Statischer Abgleich mit RTB: Die Stellung jedes RTB hängt an der
+ * Rücklauftemperatur seiner Fläche, die wiederum vom Durchfluss abhängt.
+ * Gedämpfte Fixpunkt-Iteration über das ganze Netz (die Dämpfung wird je RTB
+ * halbiert, sobald die Korrektur das Vorzeichen wechselt).
+ */
+function solveStaticRtb(
+  nodes: HydraNode[],
+  edges: PipeEdgeData[],
+  radiatorTemps: Map<string, number>,
+  options: NonNullable<Parameters<typeof solveHydraulics>[3]>,
+  rtbIds: string[],
+): HydraulicResult {
+  const pos = new Map(rtbIds.map(id => [id, 1]));
+  const damping = new Map(rtbIds.map(id => [id, 0.5]));
+  const lastStep = new Map<string, number>();
+  let result = solveWithOverrides(nodes, edges, radiatorTemps, { ...options, rtbPositions: pos });
+  for (let iter = 0; iter < 80 && !result.error; iter++) {
+    let maxStep = 0;
+    for (const id of rtbIds) {
+      const d = nodes.find(n => n.id === id)!.data as RadiatorData;
+      const flow = result.radiatorFlows.find(f => f.nodeId === id);
+      if (!flow || flow.returnTemp === undefined) continue;
+      const target = rtbOpening(rtbOf(d)!, flow.returnTemp);
+      const step = target - pos.get(id)!;
+      const prev = lastStep.get(id);
+      if (prev !== undefined && prev * step < 0) damping.set(id, damping.get(id)! * 0.5);
+      lastStep.set(id, step);
+      const next = Math.min(1, Math.max(0, pos.get(id)! + damping.get(id)! * step));
+      maxStep = Math.max(maxStep, Math.abs(next - pos.get(id)!));
+      pos.set(id, next);
+    }
+    if (maxStep < 1e-5) break;
+    result = solveWithOverrides(nodes, edges, radiatorTemps, { ...options, rtbPositions: pos });
+  }
+  return result;
+}
+
+/** Lösung mit Nachiteration volumenstrombegrenzter Zweige (Differenzdruckregler, Mischer). */
+function solveWithOverrides(
+  nodes: HydraNode[],
+  edges: PipeEdgeData[],
+  radiatorTemps: Map<string, number>,
+  options: Parameters<typeof solveHydraulics>[3],
+): HydraulicResult {
   let overrides: ReadonlyMap<string, number> = EMPTY_OVERRIDES;
   let result = solveCore(nodes, edges, radiatorTemps, options, overrides);
+  // Nachiteration nur, wenn ein Zweig volumenstrombegrenzt ist
+  // (Differenzdruckregler oder Mischer-Primärseite)
+  if (!result.radiatorFlows.some(f => f.regulatedFlowM3h !== undefined)) return result;
   for (let iteration = 0; iteration < MAX_REGULATED_ITERATIONS && !result.error; iteration++) {
-    const { next, changed } = nextValveROverrides(
-      result, regulated, radiatorTemps, options?.thermostatTemps, overrides);
+    const { next, changed } = nextValveROverrides(result, overrides);
     if (!changed) break;
     overrides = next;
     result = solveCore(nodes, edges, radiatorTemps, options, overrides);
@@ -706,6 +1027,9 @@ function solveCore(
     generatorFlow?: number; // m³/h – used when heat-generator acts as circuit pump
     /** Anhebung des Erzeugerpumpen-Sollwerts in % (z. B. Abtauvorgang). */
     generatorPumpBoostPercent?: number;
+    screedTemps?: Map<string, number>;
+    mixerStates?: Map<string, MixerState>;
+    rtbPositions?: Map<string, number>;
   } | undefined,
   valveROverrides: ReadonlyMap<string, number>,
 ): HydraulicResult {
@@ -730,7 +1054,12 @@ function solveCore(
   const pumpOutEdge = topology.supplyEdgeId ? edgeById.get(topology.supplyEdgeId) : undefined;
   if (!pumpOutEdge) return empty('Pumpe nicht verbunden');
 
-  const ctx: TreeCtx = { nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf, thermostatTemps: options?.thermostatTemps, valveROverrides };
+  const ctx: TreeCtx = {
+    nodes, edges, treeEdgeIds: topology.treeEdgeIds, railOf,
+    thermostatTemps: options?.thermostatTemps, valveROverrides,
+    rtbPositions: options?.rtbPositions,
+    mixers: [], mixerDepth: 0,
+  };
   const downstream = buildSubtree(
     pumpOutEdge.target, ctx, radiatorTemps,
     options?.valvePositions, new Set()
@@ -832,7 +1161,33 @@ function solveCore(
     supplyTemp,
     radiatorTemps,
     allNodes: nodes,
+    screedTemps: options?.screedTemps,
+    rtbPositions: options?.rtbPositions,
   };
+
+  // ── Mischerkreise, Teil 1: Bedarf der Primärseite ────────────────────────
+  // Die Sekundärseite hängt hydraulisch nicht am Primärkreis (eigene Pumpe,
+  // Beimischung). Der Primärzweig des Mischers zieht höchstens den Anteil des
+  // Sekundärstroms, der zum Erreichen der Soll-Vorlauftemperatur nötig ist.
+  const mixerOps = ctx.mixers.map(m => {
+    const op = mixerPumpOperatingPoint(m);
+    const state = options?.mixerStates?.get(m.nodeId);
+    let valvePos: number;
+    let returnGuess: number;
+    if (state) {
+      valvePos = Math.min(1, Math.max(0, state.valvePos));
+      returnGuess = state.returnTemp ?? Math.min(supplyTemp, m.data.targetTemp);
+    } else {
+      // Statischer Abgleich: ideal geregelter Mischer (Fixpunkt über den Rücklauf)
+      const ideal = idealMixerFixpoint(m, op, supplyTemp, s);
+      valvePos = ideal.valvePos;
+      returnGuess = ideal.returnTemp;
+    }
+    const demandM3h = valvePos * op.flowM3h;
+    if (demandM3h <= 1e-9) m.leaf.R_valve = CLOSED_R; // Mischer zu: kein Primärstrom
+    else m.leaf.regulatedFlowM3h = demandM3h;
+    return { m, op, valvePos, returnGuess };
+  });
 
   const dpMain = R_main * Q_total * Q_total;
   s.edgeFlows.set(pumpOutEdge.id, Q_total * 3600);
@@ -862,6 +1217,38 @@ function solveCore(
   // mehr Volumenstrom als der Kreis führt – die Verteilung erzeugt dann Masse
   // und damit Energie (sichtbar als große Wasserbilanz-Abweichung).
   distributeNode(downstream, Math.max(0, pumpPressure - R_series * Q_total * Q_total), s, mainCap);
+
+  // ── Mischerkreise, Teil 2: Sekundärkreis mit dem tatsächlichen Primärstrom ─
+  const mixerResults: MixerResult[] = [];
+  for (const { m, op, valvePos, returnGuess } of mixerOps) {
+    const prim = s.radiatorFlows.find(f => f.nodeId === m.nodeId);
+    if (!prim) continue;
+    const T_VL = prim.supplyTemp ?? supplyTemp;
+    const fraction = op.flowM3h > 1e-9 ? Math.min(1, prim.flowM3h / op.flowM3h) : 0;
+    const solved = mixerFixpoint(m, op, T_VL, () => fraction, returnGuess, s, prim.upstreamPipeCapWh);
+    // Sekundärergebnis übernehmen
+    const sec = solved.state;
+    for (const [k, v] of sec.edgeFlows) s.edgeFlows.set(k, v);
+    for (const [k, v] of sec.edgePressureDrops) s.edgePressureDrops.set(k, v);
+    for (const [k, v] of sec.nodePressures) s.nodePressures.set(k, v);
+    for (const [k, v] of sec.junctionPressureLosses) s.junctionPressureLosses.set(k, v);
+    s.radiatorFlows.push(...sec.radiatorFlows);
+    prim.returnTemp = solved.returnTemp;
+    const heatW = (op.flowM3h / 3600) * RHO_CP * (solved.supplyTemp - solved.returnTemp);
+    mixerResults.push({
+      nodeId: m.nodeId,
+      primarySupplyTemp: T_VL,
+      supplyTemp: solved.supplyTemp,
+      targetTemp: m.data.targetTemp,
+      returnTemp: solved.returnTemp,
+      primaryFlowM3h: prim.flowM3h,
+      secondaryFlowM3h: op.flowM3h,
+      primaryFraction: fraction,
+      valvePos,
+      pumpPressurePa: op.pumpPressurePa,
+      heatW,
+    });
+  }
 
   // ── Entkoppelter Erzeuger-/Primärkreis (4-Anschluss-Puffer) ──────────────
   // Der Primärkreis wird von der Erzeugerpumpe getrieben; sein Volumenstrom ist
@@ -923,6 +1310,7 @@ function solveCore(
 
   // Backwards pass: propagate return temperatures from leaves to root
   const nodeReturnTemps = new Map<string, number>();
+  for (const m of ctx.mixers) computeReturnTemps(m.secondary, s.radiatorFlows, s.edgeFlows, nodeReturnTemps);
   const circuitReturnTemp = computeReturnTemps(downstream, s.radiatorFlows, s.edgeFlows, nodeReturnTemps);
   if (circuitReturnTemp != null) {
     nodeReturnTemps.set(pumpRoot.id, circuitReturnTemp);
@@ -943,7 +1331,103 @@ function solveCore(
     primaryPumpPressurePa,
     railByEdge: topology.railByEdge,
     topology,
+    mixers: mixerResults.length > 0 ? mixerResults : undefined,
   };
+}
+
+// ── Mischerkreis ─────────────────────────────────────────────────────────────
+
+/** Betriebspunkt der Mischerpumpe am Sekundärkreis. */
+function mixerPumpOperatingPoint(m: MixerCircuit): { flowM3h: number; pumpPressurePa: number } {
+  const R = m.secondary.branches.length > 0 ? m.secondary.R_parallel : Infinity;
+  if (!Number.isFinite(R) || R <= 0) return { flowM3h: 0, pumpPressurePa: 0 };
+  const d = m.data;
+  if (d.pumpMode === 'constant-flow') {
+    const Q = Math.max(0, d.pumpFlow ?? 0) / 3600;
+    return { flowM3h: Q * 3600, pumpPressurePa: R * Q * Q };
+  }
+  if (d.pumpMode === 'proportional-pressure') {
+    const op = solvePropPressureOperatingPoint(
+      Math.max(0, d.pumpMaxHead ?? 4) * 10000, Math.max(1e-6, d.pumpFlow ?? 0.6) / 3600, R);
+    return { flowM3h: op.Q_m3s * 3600, pumpPressurePa: op.pumpPressure };
+  }
+  const p = Math.max(0, d.pumpPressure ?? 20000);
+  return { flowM3h: Math.sqrt(p / R) * 3600, pumpPressurePa: p };
+}
+
+/** Sekundärkreis bei gegebener Mischtemperatur verteilen (in einen eigenen Zustand). */
+function runSecondary(
+  m: MixerCircuit,
+  op: { flowM3h: number; pumpPressurePa: number },
+  mixTemp: number,
+  parent: SolveState,
+  accCap: number,
+): { state: SolveState; returnTemp: number } {
+  const st: SolveState = {
+    edgeFlows: new Map(), edgePressureDrops: new Map(), nodePressures: new Map(),
+    junctionPressureLosses: new Map(), radiatorFlows: [],
+    supplyTemp: mixTemp, radiatorTemps: parent.radiatorTemps, allNodes: parent.allNodes,
+    screedTemps: parent.screedTemps, circuitId: m.nodeId, rtbPositions: parent.rtbPositions,
+  };
+  distributeNode(m.secondary, op.pumpPressurePa, st, accCap);
+  let q = 0, qt = 0;
+  for (const f of st.radiatorFlows) {
+    if (f.flowM3h <= 1e-12 || f.returnTemp === undefined) continue;
+    q += f.flowM3h; qt += f.flowM3h * f.returnTemp;
+  }
+  return { state: st, returnTemp: q > 1e-12 ? qt / q : mixTemp };
+}
+
+/** Primäranteil, mit dem die Soll-Vorlauftemperatur genau erreicht wird (0..1). */
+export function idealMixerFraction(primarySupply: number, target: number, secondaryReturn: number): number {
+  const span = primarySupply - secondaryReturn;
+  if (span <= 1e-6) return 1; // Primärvorlauf nicht wärmer als der Rücklauf: voll auf
+  return Math.min(1, Math.max(0, (target - secondaryReturn) / span));
+}
+
+/**
+ * Thermischer Fixpunkt des Mischerkreises: Mischtemperatur und Sekundärrücklauf
+ * hängen gegenseitig voneinander ab
+ * ($T_{mix} = T_{RL} + r\,(T_{VL} - T_{RL})$, $T_{RL} = f(T_{mix})$).
+ * Die Iteration ist eine Kontraktion (Faktor < 1 − r) und konvergiert schnell.
+ */
+function mixerFixpoint(
+  m: MixerCircuit,
+  op: { flowM3h: number; pumpPressurePa: number },
+  primarySupply: number,
+  fractionOf: (returnTemp: number) => number,
+  returnGuess: number,
+  parent: SolveState,
+  accCap: number,
+): { state: SolveState; returnTemp: number; supplyTemp: number; fraction: number } {
+  let T_RL = Math.min(returnGuess, primarySupply);
+  let run: ReturnType<typeof runSecondary> | undefined;
+  let mix = primarySupply;
+  let r = 0;
+  for (let i = 0; i < 40; i++) {
+    r = fractionOf(T_RL);
+    mix = op.flowM3h > 1e-9 ? T_RL + r * (primarySupply - T_RL) : primarySupply;
+    run = runSecondary(m, op, mix, parent, accCap);
+    const delta = Math.abs(run.returnTemp - T_RL);
+    T_RL = run.returnTemp;
+    if (delta < 0.002) break;
+  }
+  return { state: run!.state, returnTemp: T_RL, supplyTemp: mix, fraction: r };
+}
+
+/** Ideal geregelter Mischer (statischer Abgleich): Stellung, die genau den Sollwert liefert. */
+function idealMixerFixpoint(
+  m: MixerCircuit,
+  op: { flowM3h: number; pumpPressurePa: number },
+  primarySupply: number,
+  parent: SolveState,
+): { valvePos: number; returnTemp: number } {
+  const target = m.data.targetTemp;
+  const solved = mixerFixpoint(
+    m, op, primarySupply,
+    T_RL => idealMixerFraction(primarySupply, target, T_RL),
+    Math.min(primarySupply, target) - 5, parent, 0);
+  return { valvePos: solved.fraction, returnTemp: solved.returnTemp };
 }
 
 /** Backwards pass: flow-weighted mixing of return temperatures from leaves up to root. */

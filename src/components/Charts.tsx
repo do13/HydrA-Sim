@@ -127,6 +127,26 @@ function ChartsView({
       t: +(d.time / 60).toFixed(1),
       ...Object.fromEntries(d.radiators.map(r => [r.nodeId, +r.heatW.toFixed(1)])),
     }));
+
+    // Fußbodenheizung (Estrich, Oberfläche) und Mischerkreise (Mischtemperatur)
+    const floors = result[0].radiators
+      .map((r, i) => ({ nodeId: r.nodeId, label: r.label, index: i, has: r.screedTemp !== undefined }))
+      .filter(r => r.has);
+    const mixers = result[0].mixers?.map(m => ({ nodeId: m.nodeId, label: m.label })) ?? [];
+    const hasFloorPanel = floors.length > 0 || mixers.length > 0;
+    const floorData = hasFloorPanel ? visible.map(d => {
+      const row: Record<string, number> = { t: +(d.time / 60).toFixed(1) };
+      for (const r of d.radiators) {
+        if (r.screedTemp !== undefined) row[`${r.nodeId}__s`] = +r.screedTemp.toFixed(2);
+        if (r.surfaceTemp !== undefined) row[`${r.nodeId}__f`] = +r.surfaceTemp.toFixed(2);
+      }
+      for (const m of d.mixers ?? []) row[`${m.nodeId}__mix`] = +m.supplyTemp.toFixed(2);
+      return row;
+    }) : [];
+    const roomHeatData = hasFloorPanel ? visible.map(d => ({
+      t: +(d.time / 60).toFixed(1),
+      ...Object.fromEntries(d.radiators.map(r => [r.nodeId, +(r.roomHeatW ?? r.heatW).toFixed(1)])),
+    })) : [];
     const bufData = hasBuffer ? visible.map(d => {
       // Heizkreis-Rücklauf (volumengewichteter Mischwert der Heizkörper)
       const totalQ = d.radiators.reduce((s, r) => s + r.flowM3h, 0);
@@ -180,6 +200,7 @@ function ChartsView({
     return {
       radiators, bypasses, hasBuffer, hasGenerator, nBufferLayers, visible,
       roomData, rlData, flowData, heatData, bufData, layerGrid,
+      floors, mixers, hasFloorPanel, floorData, roomHeatData,
       lockoutAreas, defrostPauseAreas, defrostExtractAreas,
     };
   }, [result]);
@@ -188,6 +209,7 @@ function ChartsView({
     radiators, bypasses, hasBuffer, hasGenerator, nBufferLayers,
     roomData, rlData, flowData, heatData, bufData, layerGrid,
     lockoutAreas, defrostPauseAreas, defrostExtractAreas,
+    floors, mixers, hasFloorPanel, floorData, roomHeatData,
   } = ds;
 
   const selectedT = selectedTimeIdx !== null ? result[selectedTimeIdx].time / 60 : null;
@@ -215,6 +237,14 @@ function ChartsView({
     { key: '__total', name: 'Σ Heizkreis', color: '#0f766e' },
     ...(hasGenerator ? [{ key: '__gen', name: 'Erzeugerpumpe', color: '#f97316', dash: '5 3' }] : []),
   ], [radiatorLines, bypasses, radiators.length, hasGenerator]);
+
+  const floorLines = useMemo<ChartLine[]>(() => [
+    ...floors.flatMap(f => [
+      { key: `${f.nodeId}__s`, name: `${f.label} Estrich`, color: PALETTE[f.index % PALETTE.length] },
+      { key: `${f.nodeId}__f`, name: `${f.label} Boden`, color: PALETTE[f.index % PALETTE.length], dash: '4 3' },
+    ]),
+    ...mixers.map(m => ({ key: `${m.nodeId}__mix`, name: `${m.label} VL`, color: '#7c3aed', dash: '8 3', width: 2 })),
+  ], [floors, mixers]);
 
   // Klickposition auf einen Ergebnis-Index abbilden
   const handleClick = useCallback((data: unknown) => {
@@ -335,6 +365,14 @@ function ChartsView({
                 refFrac={refFrac} onClick={handleClick} borderLeft xLabel="min" />
             )}
           </div>
+          {hasFloorPanel && (
+            <div className="flex flex-1 min-h-[120px] border-t border-gray-100">
+              <ChartPanel title="Estrich / Boden / Mischer-VL (°C)" unit="°C" data={floorData} lines={floorLines}
+                refFrac={refFrac} onClick={handleClick} xLabel="min" />
+              <ChartPanel title="Leistung an den Raum (W)" unit="W" data={roomHeatData} lines={radiatorLines}
+                refFrac={refFrac} onClick={handleClick} borderLeft xLabel="min" />
+            </div>
+          )}
           {nBufferLayers > 0 && (
             <BufferLayersHeatmap
               grid={layerGrid}

@@ -70,7 +70,8 @@ export function computeEnergyReport(
   for (let i = 1; i < result.length; i++) {
     const dt_h = (result[i].time - result[i - 1].time) / 3600;
     for (const r of result[i].radiators) {
-      deliveredByRad.set(r.nodeId, (deliveredByRad.get(r.nodeId) ?? 0) + r.heatW * dt_h);
+      // An den Raum abgegeben (Fußbodenheizung: ohne den Anteil, der im Estrich steckt)
+      deliveredByRad.set(r.nodeId, (deliveredByRad.get(r.nodeId) ?? 0) + (r.roomHeatW ?? r.heatW) * dt_h);
     }
   }
 
@@ -388,6 +389,20 @@ export function EnergyReport({ result, nodes, globalParams, balance }: Props) {
                   <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
                     {balance.radiatorHeatWh + balance.externalHeatWh > 0.1
                       ? ((balance.pipeStorageWh / (balance.radiatorHeatWh + balance.externalHeatWh)) * 100).toFixed(1) : '0.0'} %
+                  </td>
+                </tr>
+              )}
+              {Math.abs(balance.screedStorageWh ?? 0) > 0.001 && (
+                <tr>
+                  <td className="border border-gray-200 px-2 py-1 pl-5" title="Fußbodenheizung: Wärme, die im Estrich steckt und noch nicht im Raum angekommen ist">
+                    → im Estrich (Fußbodenheizung) gespeichert
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-orange-600">
+                    −{kWh(balance.screedStorageWh)}
+                  </td>
+                  <td className="border border-gray-200 px-2 py-1 text-right tabular-nums text-gray-500">
+                    {balance.radiatorHeatWh + balance.externalHeatWh > 0.1
+                      ? ((balance.screedStorageWh / (balance.radiatorHeatWh + balance.externalHeatWh)) * 100).toFixed(1) : '0.0'} %
                   </td>
                 </tr>
               )}
