@@ -137,7 +137,7 @@ describe('Ventileinsatz-Datenbank', () => {
   });
 
   it('führt den Standard-Einsatz und die Standard-Regeldifferenz', () => {
-    expect(DEFAULT_VALVE_INSERT_ID).toBe('AV9');
+    expect(DEFAULT_VALVE_INSERT_ID).toBe('OventropAV9');
   });
 });
 

@@ -36,6 +36,7 @@ import { designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
 import type { RadiatorFlow } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
 import type { NetworkExport } from './utils/export';
+import { migrateNetwork } from './utils/migrate';
 import { exampleProjects } from './utils/examples';
 import standardProjectJson from '../examples/hydra-sim-standardprojekt.json';
 import { formatPressure } from './utils/units';
@@ -74,7 +75,7 @@ const edgeTypes = { pipe: PipeEdge };
  * stammen aus dieser Datei – die Anwendung startet also mit dem
  * Standardprojekt, und das Beispiel ist nur an einer Stelle gepflegt.
  */
-const standardProject = standardProjectJson as unknown as NetworkExport;
+const standardProject = migrateNetwork(standardProjectJson as unknown as NetworkExport);
 const initialNodes: HydraNode[] = standardProject.nodes;
 const initialEdges: PipeEdgeData[] = standardProject.edges;
 const initialGlobalParams: GlobalParams = standardProject.globalParams;
@@ -116,7 +117,9 @@ function FlowApp() {
    * lokal gespeicherte Version). Übernimmt den Projektnamen und verwirft alte
    * Ergebnisse.
    */
-  const applyNetwork = useCallback((net: NetworkExport) => {
+  const applyNetwork = useCallback((loaded: NetworkExport) => {
+    // Ältere Datenstände (z. B. frühere Ventileinsatz-IDs) angleichen
+    const net = migrateNetwork(loaded);
     const nextNodes = net.nodes as HydraNode[];
     const nextEdges = net.edges as PipeEdgeData[];
     setNodes(nextNodes);

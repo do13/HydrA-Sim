@@ -68,7 +68,7 @@ describe('Zielauslegung der Ventilvoreinstellung', () => {
     expect(error).toBeUndefined();
     expect(results.map(r => r.nodeId)).toEqual(['rad0', 'rad1']);
     for (const r of results) {
-      expect(r.valveType).toBe('AV9');
+      expect(r.valveType).toBe('OventropAV9');
       expect(r.valvePreset).toBeGreaterThanOrEqual(1);
       expect(r.valvePreset).toBeLessThanOrEqual(AV9.presetCount);
       expect(r.designDeviationK).toBe(2);
@@ -156,7 +156,7 @@ describe('Beispielprojekt „Ventileinsätze AV9"', () => {
 
     const designed = new Map(results.map(r => [r.nodeId, r.valvePreset]));
     const radiators = net.nodes.filter(n => n.type === 'radiator');
-    expect(radiators.map(n => (n.data as RadiatorData).valveType)).toEqual(['AV9', 'AV9']);
+    expect(radiators.map(n => (n.data as RadiatorData).valveType)).toEqual(['OventropAV9', 'OventropAV9']);
     // Das Beispiel ist mit dem Auslegungsergebnis gespeichert
     expect(radiators.map(n => (n.data as RadiatorData).valvePreset))
       .toEqual(radiators.map(n => designed.get(n.id)));

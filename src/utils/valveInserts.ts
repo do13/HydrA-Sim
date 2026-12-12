@@ -181,9 +181,26 @@ export const DEFAULT_DESIGN_DEVIATION_K = 2;
 /** Wenn ohne Ventileinsatz gerechnet wird (Altdaten): Proportionalbereich-Ersatz [K]. */
 export const LEGACY_PROPORTIONAL_BAND_K = 2;
 
+/**
+ * Frühere IDs von Ventileinsätzen → aktuelle ID. Gespeicherte Projekte,
+ * Share-Links und Snapshots können noch die alten IDs enthalten.
+ */
+export const LEGACY_VALVE_INSERT_IDS: Readonly<Record<string, string>> = {
+  AV9: 'OventropAV9',
+};
+
+/** Aktuelle ID eines Ventileinsatzes (löst frühere IDs auf, siehe {@link LEGACY_VALVE_INSERT_IDS}). */
+export function canonicalValveInsertId(id: string): string;
+export function canonicalValveInsertId(id: string | undefined): string | undefined;
+export function canonicalValveInsertId(id: string | undefined): string | undefined {
+  if (!id) return id;
+  return Object.prototype.hasOwnProperty.call(LEGACY_VALVE_INSERT_IDS, id) ? LEGACY_VALVE_INSERT_IDS[id] : id;
+}
+
 export function getValveInsert(id: string | undefined): ValveInsert | undefined {
   if (!id) return undefined;
-  return VALVE_INSERTS.find(v => v.id === id);
+  const canonical = canonicalValveInsertId(id);
+  return VALVE_INSERTS.find(v => v.id === canonical);
 }
 
 // ── Ableitung / Interpolation ─────────────────────────────────────────────────

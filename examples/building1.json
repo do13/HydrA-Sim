@@ -55,7 +55,7 @@
         "roomStartTemp": 18,
         "roomHeatCapacity": 500,
         "roomHeatLoss": 10,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 5
       },
       "measured": {
@@ -81,7 +81,7 @@
         "roomStartTemp": 18,
         "roomHeatCapacity": 400,
         "roomHeatLoss": 35,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -124,7 +124,7 @@
         "roomStartTemp": 17.7,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 40,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -184,7 +184,7 @@
         "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 48,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -210,7 +210,7 @@
         "roomStartTemp": 19.8,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 33,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -236,7 +236,7 @@
         "roomStartTemp": 18,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 13,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -298,7 +298,7 @@
         "roomStartTemp": 19.8,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 36,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -324,7 +324,7 @@
         "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 30,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -368,7 +368,7 @@
         "roomStartTemp": 20,
         "roomHeatCapacity": 50,
         "roomHeatLoss": 28,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -432,7 +432,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 30,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 7
       },
       "measured": {
@@ -459,7 +459,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 50,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -505,7 +505,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 20,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -532,7 +532,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 50,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {
@@ -578,7 +578,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 20,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 4
       },
       "measured": {
@@ -605,7 +605,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 20,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 7
       },
       "measured": {
@@ -632,7 +632,7 @@
         "roomHeatCapacity": 50,
         "roomHeatLoss": 50,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 9
       },
       "measured": {

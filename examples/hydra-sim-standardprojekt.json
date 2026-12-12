@@ -72,7 +72,7 @@
         "description": "Große Heizfläche mit hohem Bedarf: Ventil weiter voreingestellt (AV9/6), damit der Auslegungsvolumenstrom durchkommt.",
         "nominalPower": 3000,
         "kVs": 0.4,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 7,
         "exponent": 1.3,
         "targetTemp": 22,
@@ -101,7 +101,7 @@
         "description": "Kleinere Heizfläche mit geringerem Bedarf: Ventil enger voreingestellt (AV9/4) – so erreichen beide Räume dieselbe Temperatur.",
         "nominalPower": 2000,
         "kVs": 0.4,
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 3,
         "exponent": 1.3,
         "targetTemp": 22,
@@ -135,7 +135,7 @@
         "roomHeatCapacity": 65,
         "roomHeatLoss": 20,
         "externalHeatSourceIds": [],
-        "valveType": "AV9",
+        "valveType": "OventropAV9",
         "valvePreset": 5
       },
       "measured": {
@@ -258,13 +258,13 @@
           "radiator-0": {
             "kVs": 0.4,
             "targetTemp": 20,
-            "valveType": "AV9",
+            "valveType": "OventropAV9",
             "valvePreset": 6
           },
           "radiator-1": {
             "kVs": 0.4,
             "targetTemp": 20,
-            "valveType": "AV9",
+            "valveType": "OventropAV9",
             "valvePreset": 4
           }
         }

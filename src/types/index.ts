@@ -45,7 +45,7 @@ export type RadiatorData = Record<string, unknown> & {
    * (Voreinstellung + Regelabweichung), siehe `utils/valveInserts.ts`.
    */
   kVs: number;
-  /** Ventileinsatz-Typ, z. B. 'AV9' (siehe `VALVE_INSERTS`). */
+  /** Ventileinsatz-Typ, z. B. 'OventropAV9' (siehe `VALVE_INSERTS`). */
   valveType?: string;
   /** Voreinstellung des Ventileinsatzes (1..presetCount). */
   valvePreset?: number;
@@ -225,7 +225,7 @@ export type ValveSettingSnapshot = {
   kVs: number;
   /** Thermostat-Zieltemperatur [°C]. */
   targetTemp: number;
-  /** Ventileinsatz-Typ, z. B. 'AV9'. */
+  /** Ventileinsatz-Typ, z. B. 'OventropAV9'. */
   valveType?: string;
   /** Voreinstellung des Ventileinsatzes (1..presetCount). */
   valvePreset?: number;
