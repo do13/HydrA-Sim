@@ -350,7 +350,8 @@ function FlowApp() {
               .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
           );
           const initSupplyTemp = resolveSupplyTemp(nodes, globalParams);
-          setHydraulicResult({ ...solveHydraulics(nodes, edges, radiatorTemps), outsideTemp: globalParams.outsideTemp, supplyTempUsed: initSupplyTemp });
+          // Mit derselben Vorlauftemperatur wie angezeigt (sonst rechnete der Solver mit 70 °C)
+          setHydraulicResult({ ...solveHydraulics(nodes, edges, radiatorTemps, { supplyTemp: initSupplyTemp }), outsideTemp: globalParams.outsideTemp, supplyTempUsed: initSupplyTemp });
         }
       }
       setSimRunning(false);
