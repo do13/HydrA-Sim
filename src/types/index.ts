@@ -49,6 +49,14 @@ export type TeeData = Record<string, unknown> & {
   pipeInnerDiameterMm?: number;
 };
 
+/** Heizkörper nach Bauart: Hersteller, Typ (z. B. '22'), Bauhöhe und Baulänge. */
+export interface RadiatorCatalogSelection {
+  maker: string;
+  type: string;
+  heightMm: number;
+  lengthMm: number;
+}
+
 export type RadiatorData = Record<string, unknown> & {
   label: string;
   description?: string; // optional description shown in properties panel
@@ -66,6 +74,13 @@ export type RadiatorData = Record<string, unknown> & {
   /** Voreinstellung des Ventileinsatzes (1..presetCount). */
   valvePreset?: number;
   exponent?: number; // EN 442 exponent, default 1.3
+  /**
+   * Auswahl aus einer Herstellertabelle (`utils/radiatorCatalog.ts`). Ist sie
+   * gesetzt, sind `nominalPower` und `exponent` daraus abgeleitet (das
+   * Eigenschaftenfeld schreibt beide mit); fehlt sie, gelten die direkt
+   * eingegebenen Werte.
+   */
+  catalog?: RadiatorCatalogSelection;
   targetTemp: number; // °C, 12–28
   /**
    * @deprecated Durch die Ventileinsatzkennlinie ersetzt. Wird nur noch für

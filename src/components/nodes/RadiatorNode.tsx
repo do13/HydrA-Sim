@@ -81,7 +81,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
         <div className={`text-xs text-center ${c.text} font-semibold`}>
           {isFloor
             ? `${data.floorArea ?? floorParams(data).area} m² · VA ${data.pipeSpacingCm ?? 15} cm${data.floorSystem === 'milled' ? ' · gefräst' : ''}`
-            : `${data.nominalPower} W`}
+            : `${data.nominalPower} W${data.catalog ? ` · ${data.catalog.type} ${data.catalog.heightMm}×${data.catalog.lengthMm}` : ''}`}
         </div>
         <div className={`text-xs text-center ${c.sub}`}>
           {valveInsert

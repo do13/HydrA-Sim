@@ -9,6 +9,7 @@ import type {
   SourceData,
   PumpData,
   RadiatorData,
+  RadiatorCatalogSelection,
   PipeData,
   BufferData,
   HeatGeneratorData,
@@ -39,6 +40,9 @@ import {
   DEFAULT_DESIGN_DEVIATION_K, VALVE_INSERTS, getValveInsert,
   valveKvsAt, valvePresets, valveRegulatedFlowM3h, valveRequiredUpstreamPressurePa,
 } from '../utils/valveInserts';
+import {
+  RADIATOR_MAKER_OPTIONS, DEFAULT_CATALOG_SELECTION, catalogRating, makerTypes, makerHeights,
+} from '../utils/radiatorCatalog';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
 import { DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN } from '../engine/bufferStorage';
@@ -74,6 +78,66 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  */
 const HEAT_LOSS_MIN = 1;
 const HEAT_LOSS_MAX = 1000;
+
+/** Heizkörperleistung: direkt eingeben oder nach Bauart aus einer Herstellertabelle. */
+function RadiatorRatingEditor({ data, onUpdate }: { data: RadiatorData; onUpdate: (d: Partial<RadiatorData>) => void }) {
+  const sel = data.catalog;
+  const select = 'nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white';
+  const apply = (next: Partial<RadiatorCatalogSelection>) => {
+    const r = catalogRating({ ...(sel ?? DEFAULT_CATALOG_SELECTION), ...next });
+    onUpdate({ catalog: r.selection, nominalPower: r.nominalPower, exponent: r.exponent });
+  };
+  const rating = sel ? catalogRating(sel) : undefined;
+  return (
+    <>
+      <Field label="Leistungsangabe">
+        <select
+          className={select}
+          value={sel ? 'catalog' : 'direct'}
+          onChange={e => (e.target.value === 'catalog' ? apply({}) : onUpdate({ catalog: undefined }))}
+        >
+          <option value="direct">Leistung direkt eingeben</option>
+          <option value="catalog">nach Bauart (Herstellertabelle)</option>
+        </select>
+      </Field>
+      {rating && sel ? (
+        <>
+          <Field label="Hersteller">
+            <select className={select} value={rating.selection.maker} onChange={e => apply({ maker: e.target.value })}>
+              {RADIATOR_MAKER_OPTIONS.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Typ">
+            <select className={select} value={rating.selection.type} onChange={e => apply({ type: e.target.value })}>
+              {makerTypes(rating.maker).map(t => <option key={t} value={t}>Typ {t}</option>)}
+            </select>
+          </Field>
+          <Field label="Bauhöhe">
+            <select className={select} value={rating.selection.heightMm} onChange={e => apply({ heightMm: Number(e.target.value) })}>
+              {makerHeights(rating.maker, rating.selection.type).map(h => <option key={h} value={h}>{h} mm</option>)}
+            </select>
+          </Field>
+          <Field label="Baulänge">
+            <NumInput value={rating.selection.lengthMm} onChange={v => apply({ lengthMm: v })} min={200} max={6000} step={100} unit="mm" />
+          </Field>
+          <p className="text-xs text-gray-600">
+            Normleistung (75/65/20 °C): <b>{rating.nominalPower} W</b> ({rating.wPerM} W/m) · n = {rating.exponent.toFixed(4).replace('.', ',')}
+          </p>
+          <p className="text-xs text-gray-400">Quelle: {rating.maker.source}</p>
+        </>
+      ) : (
+        <>
+          <Field label="Normleistung (75/65/20 °C)">
+            <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
+          </Field>
+          <Field label="Exponent n (EN 442)">
+            <NumInput value={data.exponent ?? 1.3} onChange={v => onUpdate({ exponent: v })} min={1.0} max={2.0} step={0.05} />
+          </Field>
+        </>
+      )}
+    </>
+  );
+}
 
 function NumInput({
   value, onChange, min, max, step = 0.1, unit, disabled,
@@ -965,12 +1029,7 @@ function RadiatorPanel({
           </>
         ) : (
           <>
-            <Field label="Normleistung (75/65/20 °C)">
-              <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
-            </Field>
-            <Field label="Exponent n (EN 442)">
-              <NumInput value={data.exponent ?? 1.3} onChange={v => onUpdate({ exponent: v })} min={1.0} max={2.0} step={0.05} />
-            </Field>
+            <RadiatorRatingEditor data={data} onUpdate={onUpdate} />
             <ReturnFloorEditor data={data} onUpdate={onUpdate} simRad={simRad} opPoint={opPoint} />
           </>
         )}
