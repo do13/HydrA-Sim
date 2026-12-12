@@ -318,19 +318,31 @@ function FlowApp() {
    * `engine/valveDesign.ts` und ist dort durch Tests abgedeckt.
    */
   const handleComputeKvs = useCallback(() => {
-    const { results, error } = designValvePresets(nodes, edges, globalParams);
+    const { results, balancing, error } = designValvePresets(nodes, edges, globalParams);
     if (error) { alert(`Hydraulik-Fehler: ${error}`); return; }
-    if (results.length === 0) return;
+    if (results.length === 0 && balancing.length === 0) return;
 
     const byId = new Map(results.map(r => [r.nodeId, r]));
     setNodes(ns => ns.map(n => {
       const r = byId.get(n.id);
       if (!r) return n;
       const d = n.data as RadiatorData;
-      if (d.valveType === r.valveType && d.valvePreset === r.valvePreset) return n;
-      return { ...n, data: { ...n.data, valveType: r.valveType, valvePreset: r.valvePreset } } as typeof n;
+      const lockshield = r.lockshieldSetting !== undefined && d.lockshield
+        ? { ...d.lockshield, setting: r.lockshieldSetting }
+        : d.lockshield;
+      if (d.valveType === r.valveType && d.valvePreset === r.valvePreset && lockshield === d.lockshield) return n;
+      return { ...n, data: { ...n.data, valveType: r.valveType, valvePreset: r.valvePreset, lockshield } } as typeof n;
     }));
-  }, [nodes, edges, globalParams, setNodes]);
+    if (balancing.length > 0) {
+      const balById = new Map(balancing.map(b => [b.edgeId, b]));
+      setEdges(es => es.map(e => {
+        const b = balById.get(e.id);
+        const pd = e.data as PipeData | undefined;
+        if (!b || !pd?.balancingValve || pd.balancingValve.setting === b.setting) return e;
+        return { ...e, data: { ...pd, balancingValve: { ...pd.balancingValve, setting: b.setting } } } as PipeEdgeData;
+      }));
+    }
+  }, [nodes, edges, globalParams, setNodes, setEdges]);
 
   const handleRunSimulation = useCallback(() => {
     setSimRunning(true);
@@ -677,6 +689,7 @@ function FlowApp() {
           <HydraulicsReport
             hydraulicResult={hydraulicResult}
             nodes={nodes}
+            edges={edges}
             globalParams={globalParams}
             onClose={() => setShowHydraulicsReport(false)}
           />

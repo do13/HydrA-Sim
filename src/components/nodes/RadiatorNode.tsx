@@ -7,6 +7,14 @@ import { formatPressure } from '../../utils/units';
 import { radiatorEquilibriumTemp, valveControlOf } from '../../engine/hydraulics';
 import { getValveInsert } from '../../utils/valveInserts';
 import { isFloorHeating, floorParams, floorPartOf, FLOOR_SURFACE_MAX_TEMP } from '../../engine/floorHeating';
+import { getFitting, fittingMaxSetting, formatFittingSetting } from '../../utils/fittings';
+import type { RadiatorData as RadiatorDataT } from '../../types';
+
+/** Kurzanzeige der Rücklaufverschraubung, z. B. „1,5 U". */
+function lockshieldText(d: RadiatorDataT): string | undefined {
+  const f = getFitting(d.lockshield?.type);
+  return f ? formatFittingSetting(d.lockshield?.setting ?? fittingMaxSetting(f)) : undefined;
+}
 
 const CONTROL_LABEL = { thermostat: '', 'on-off': 'Stellantrieb', open: 'ungeregelt' } as const;
 
@@ -87,6 +95,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
           {valveInsert
             ? `${valveInsert.name} / ${data.valvePreset ?? valveInsert.presetCount}`
             : `kVs ${data.kVs}`}
+          {lockshieldText(data) && <> · RL {lockshieldText(data)}</>}
           {' · '}{data.targetTemp} °C
           {CONTROL_LABEL[control] && <> · {CONTROL_LABEL[control]}</>}
         </div>

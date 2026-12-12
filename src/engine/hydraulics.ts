@@ -11,6 +11,7 @@ import {
   getValveInsert, LEGACY_PROPORTIONAL_BAND_K,
   valveKvsAt, valveRegulatedFlowM3h, valveRelativeOpening,
 } from '../utils/valveInserts';
+import { fittingSettingKv } from '../utils/fittings';
 
 // ── Physical constants ────────────────────────────────────────────────────────
 
@@ -120,7 +121,10 @@ function pipeR(data: PipeData, rail: PipeRail = 'both'): number {
   const A = Math.PI * (d / 2) ** 2;
   const zeta = data.zetaValue ?? 0; // local resistance coefficient
   // Δp = (λ·L/D + ζ) · (ρ/2) · v² → R = (λ·L/D + ζ) · ρ / (2A²)
-  return (LAMBDA * (L / d) + zeta) * WATER_DENSITY / (2 * A * A);
+  const R = (LAMBDA * (L / d) + zeta) * WATER_DENSITY / (2 * A * A);
+  // Strangregulierventil: einmal je Leitung
+  const kvBal = fittingSettingKv(data.balancingValve);
+  return kvBal !== undefined ? R + valveKvR(kvBal) : R;
 }
 
 /**
@@ -241,13 +245,19 @@ export function rtbOpening(rtb: RtbData, returnTemp: number): number {
   return Math.min(1, Math.max(0, 0.5 + (rtb.setpoint - returnTemp) / band));
 }
 
+/** Widerstand [Pa/(m³/s)²] der Rücklaufverschraubung (0 ohne). */
+export function lockshieldR(data: RadiatorData): number {
+  const kv = fittingSettingKv(data.lockshield);
+  return kv !== undefined ? valveKvR(kv) : 0;
+}
+
 /**
  * Reihenwiderstand hinter dem Heizkörperventil [Pa/(m³/s)²]: Heizkreisrohr der
- * Fußbodenheizung + RTB (bei Stellung `rtbPos`, Standard voll offen).
+ * Fußbodenheizung + Rücklaufverschraubung + RTB (bei Stellung `rtbPos`, Standard voll offen).
  */
 export function emitterSeriesR(data: RadiatorData, rtbPos = 1): number {
   const rtb = rtbOf(data);
-  let R = emitterLoopR(data);
+  let R = emitterLoopR(data) + lockshieldR(data);
   if (rtb) {
     const kv = Math.max(0, rtb.kvs) * Math.min(1, Math.max(0, rtbPos));
     R += kv > 0 ? valveKvR(kv) : CLOSED_R;
@@ -756,6 +766,10 @@ export interface HydraulicResult {
   supplyTempUsed?: number;
   /** Mischerkreise (Betriebspunkt). */
   mixers?: MixerResult[];
+  /** Kante im Verbraucherbaum → Knoten-IDs der Endverbraucher dahinter. */
+  edgeLeaves?: Map<string, string[]>;
+  /** Kante im Verbraucherbaum → Differenzdruck am Kantenanfang [Pa]. */
+  edgeHeads?: Map<string, number>;
   error?: string;
 }
 
@@ -776,12 +790,25 @@ interface SolveState {
   circuitId?: string;
   /** RTB-Stellungen (fehlt = voll offen). */
   rtbPositions?: ReadonlyMap<string, number>;
+  /** Kante → Knoten-IDs der Endverbraucher (Heizkörper, Mischer) dahinter. */
+  edgeLeaves?: Map<string, string[]>;
+  /** Kante → Differenzdruck am Anfang der Kante (Leitung + alles dahinter) [Pa]. */
+  edgeHeads?: Map<string, number>;
+}
+
+/** IDs aller Endverbraucher (Blätter) eines Teilbaums. */
+function leafIds(n: LeafNode | JunctionNode, out: string[] = []): string[] {
+  if (n.kind === 'leaf') out.push(n.nodeId);
+  else for (const b of n.branches) leafIds(b.downstream, out);
+  return out;
 }
 
 function distribute(branch: Branch, availDp: number, s: SolveState, accCap: number): void {
   const R = branchR(branch);
   const Q = Math.sqrt(Math.max(0, availDp / R));
   s.edgeFlows.set(branch.edgeId, Q * 3600);
+  s.edgeLeaves?.set(branch.edgeId, leafIds(branch.downstream));
+  s.edgeHeads?.set(branch.edgeId, availDp);
   const dpPipe = branch.R_pipe * Q * Q;
   s.edgePressureDrops.set(branch.edgeId, dpPipe);
   const dpDown = Math.max(0, availDp - dpPipe);
@@ -1183,6 +1210,8 @@ function solveCore(
     allNodes: nodes,
     screedTemps: options?.screedTemps,
     rtbPositions: options?.rtbPositions,
+    edgeLeaves: new Map(),
+    edgeHeads: new Map(),
   };
 
   // ── Mischerkreise, Teil 1: Bedarf der Primärseite ────────────────────────
@@ -1352,6 +1381,8 @@ function solveCore(
     railByEdge: topology.railByEdge,
     topology,
     mixers: mixerResults.length > 0 ? mixerResults : undefined,
+    edgeLeaves: s.edgeLeaves,
+    edgeHeads: s.edgeHeads,
   };
 }
 
@@ -1388,6 +1419,8 @@ function runSecondary(
     junctionPressureLosses: new Map(), radiatorFlows: [],
     supplyTemp: mixTemp, radiatorTemps: parent.radiatorTemps, allNodes: parent.allNodes,
     screedTemps: parent.screedTemps, circuitId: m.nodeId, rtbPositions: parent.rtbPositions,
+    edgeLeaves: parent.edgeLeaves,
+    edgeHeads: parent.edgeHeads,
   };
   distributeNode(m.secondary, op.pumpPressurePa, st, accCap);
   let q = 0, qt = 0;

@@ -49,6 +49,16 @@ export type TeeData = Record<string, unknown> & {
   pipeInnerDiameterMm?: number;
 };
 
+/**
+ * Eingebaute Abgleich-Armatur (Rücklaufverschraubung oder Strangregulierventil):
+ * Typ aus `utils/fittings.ts` und Einstellung in Umdrehungen.
+ */
+export interface FittingSetting {
+  type: string;
+  /** Umdrehungen ab geschlossen; fehlt = voll offen. */
+  setting?: number;
+}
+
 /** Heizkörper nach Bauart: Hersteller, Typ (z. B. '22'), Bauhöhe und Baulänge. */
 export interface RadiatorCatalogSelection {
   maker: string;
@@ -81,6 +91,12 @@ export type RadiatorData = Record<string, unknown> & {
    * eingegebenen Werte.
    */
   catalog?: RadiatorCatalogSelection;
+  /**
+   * Rücklaufverschraubung (in Reihe zum Ventil). Ihr Widerstand geht in den
+   * Reihenwiderstand des Heizkörpers ein; die Auslegung stellt sie ein, wenn
+   * das Thermostatventil selbst keine Voreinstellung hat.
+   */
+  lockshield?: FittingSetting;
   targetTemp: number; // °C, 12–28
   /**
    * @deprecated Durch die Ventileinsatzkennlinie ersetzt. Wird nur noch für
@@ -235,6 +251,8 @@ export type PipeData = Record<string, unknown> & {
   labelOffsetX?: number; // flow-coordinate offset for draggable label
   labelOffsetY?: number;
   zetaValue?: number; // local resistance coefficient (dimensionless), e.g. for fittings
+  /** Strangregulierventil in dieser Leitung (einmal, auch bei VL+RL-Linien). */
+  balancingValve?: FittingSetting;
   /**
    * Fluid rail of this pipe. Derived from the connected handle IDs, only set as an
    * explicit override. `both` (default) = single-line representation of VL + RL.

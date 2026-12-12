@@ -1,20 +1,34 @@
 import { memo } from 'react';
 import type { HydraulicResult } from '../engine/hydraulics';
-import type { HydraNode, RadiatorData, SourceData, BufferData, TeeData, GlobalParams, MixerData } from '../types';
+import type { HydraNode, RadiatorData, SourceData, BufferData, TeeData, GlobalParams, MixerData, PipeData, PipeEdgeData } from '../types';
 import { isFloorHeating, floorPartOf } from '../engine/floorHeating';
 import { paToMbar, formatPressure } from '../utils/units';
 import { radiatorEquilibriumTemp, radiatorValveKv } from '../engine/hydraulics';
+import { getFitting, fittingKv, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
 
 interface Props {
   hydraulicResult: HydraulicResult;
   nodes: HydraNode[];
+  /** Rohre – für die Strangregulierventile (optional). */
+  edges?: PipeEdgeData[];
   globalParams: GlobalParams;
   onClose: () => void;
 }
 
 export const HydraulicsReport = memo(function HydraulicsReport({
-  hydraulicResult, nodes, globalParams, onClose,
+  hydraulicResult, nodes, edges, globalParams, onClose,
 }: Props) {
+  // Strangregulierventile im Netz
+  const balancingValves = (edges ?? []).flatMap(e => {
+    const pd = e.data as PipeData | undefined;
+    const f = getFitting(pd?.balancingValve?.type);
+    if (!pd || !f) return [];
+    const setting = pd.balancingValve?.setting ?? fittingMaxSetting(f);
+    const kv = fittingKv(f, setting);
+    const flow = hydraulicResult.edgeFlows.get(e.id) ?? 0;
+    const label = (id: string) => (nodes.find(n => n.id === id)?.data as { label?: string } | undefined)?.label ?? id;
+    return [{ id: e.id, name: f.name, setting, kv, flow, dpPa: 1e5 * (flow / kv) ** 2, from: label(e.source), to: label(e.target) }];
+  });
   const { totalFlowM3h, pumpPressurePa, nodeReturnTemps, nodePressures, junctionPressureLosses } = hydraulicResult;
   // Nur Heizflächen (Mischer-Primärzweige und Überströmventile stehen nicht in der Tabelle)
   const radiatorFlows = hydraulicResult.radiatorFlows.filter(r => nodes.find(n => n.id === r.nodeId)?.type === 'radiator');
@@ -104,6 +118,11 @@ export const HydraulicsReport = memo(function HydraulicsReport({
                   </td>
                   <td className="px-3 py-1 text-gray-500">
                     {d.valveType ? `${d.valveType} / ${d.valvePreset ?? '–'}` : '— (Altdaten)'}
+                    {getFitting(d.lockshield?.type) && (
+                      <span className="block text-[10px] text-gray-400">
+                        RL {getFitting(d.lockshield?.type)!.name} / {formatFittingSetting(d.lockshield?.setting ?? fittingMaxSetting(getFitting(d.lockshield?.type)!))}
+                      </span>
+                    )}
                   </td>
                   <td className="px-3 py-1 text-right tabular-nums text-gray-600">{valveKv.toFixed(3)}</td>
                   <td className="px-3 py-1 text-right tabular-nums">{r.flowM3h.toFixed(3)}</td>
@@ -194,6 +213,39 @@ export const HydraulicsReport = memo(function HydraulicsReport({
                     </tr>
                   );
                 })}
+              </tbody>
+            </table>
+          </>
+        )}
+
+        {/* Strangregulierventile */}
+        {balancingValves.length > 0 && (
+          <>
+            <div className="px-3 pt-2 pb-1 text-xs font-bold text-gray-500 uppercase tracking-wider border-t border-gray-200 bg-gray-50">
+              Strangregulierventile
+            </div>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="text-gray-500 text-left bg-gray-50">
+                  <th className="px-3 py-1 font-medium border-b border-gray-200">Leitung</th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200">Ventil</th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Einstellung<br/><span className="font-normal text-gray-400">Umdrehungen</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">kV<br/><span className="font-normal text-gray-400">m³/h</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Volumenstrom<br/><span className="font-normal text-gray-400">m³/h</span></th>
+                  <th className="px-3 py-1 font-medium border-b border-gray-200 text-right">Δp Ventil<br/><span className="font-normal text-gray-400">mBar</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {balancingValves.map(b => (
+                  <tr key={b.id} className="border-t border-gray-100 hover:bg-gray-50">
+                    <td className="px-3 py-1 text-gray-700">{b.from} → {b.to}</td>
+                    <td className="px-3 py-1 text-gray-500">{b.name}</td>
+                    <td className="px-3 py-1 text-right tabular-nums">{b.setting.toFixed(2)}</td>
+                    <td className="px-3 py-1 text-right tabular-nums">{b.kv.toFixed(3)}</td>
+                    <td className="px-3 py-1 text-right tabular-nums">{b.flow.toFixed(3)}</td>
+                    <td className="px-3 py-1 text-right tabular-nums">{paToMbar(b.dpPa).toFixed(1)}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </>

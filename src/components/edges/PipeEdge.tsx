@@ -4,6 +4,7 @@ import type { PipeEdgeData } from '../../types';
 import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTopology } from '../../context/TopologyContext';
 import { formatPressure } from '../../utils/units';
+import { getFitting, fittingMaxSetting, formatFittingSetting } from '../../utils/fittings';
 
 // ── Leitungsfarbe nach Fluid-Rolle (Phase 15) ────────────────────────────────
 const RAIL_COLOURS = {
@@ -90,6 +91,11 @@ export function PipeEdge({
                 </span>
               )}
               <span>{data.length} m · DN{data.innerDiameter}</span>
+              {data.balancingValve && getFitting(data.balancingValve.type) && (
+                <span className="text-emerald-700" title={getFitting(data.balancingValve.type)!.name}>
+                  ⊗ {getFitting(data.balancingValve.type)!.name.replace(/^(IMI TA|Oventrop) /, '').replace(/ \(.*\)$/, '')} · {formatFittingSetting(data.balancingValve.setting ?? fittingMaxSetting(getFitting(data.balancingValve.type)!))}
+                </span>
+              )}
             </span>
             {computedFlow !== undefined && (
               <span className="block text-indigo-600 font-medium">

@@ -10,6 +10,7 @@ import type {
   PumpData,
   RadiatorData,
   RadiatorCatalogSelection,
+  FittingSetting,
   PipeData,
   BufferData,
   HeatGeneratorData,
@@ -43,6 +44,9 @@ import {
 import {
   RADIATOR_MAKER_OPTIONS, DEFAULT_CATALOG_SELECTION, catalogRating, makerTypes, makerHeights,
 } from '../utils/radiatorCatalog';
+import {
+  fittingsOfKind, getFitting, fittingKv, fittingMinSetting, fittingMaxSetting, type FittingKind,
+} from '../utils/fittings';
 import { ZETA_ADDABLES, addZetaTemplate } from '../utils/zetaValues';
 import { MBAR, mbarToPa, paToMbar } from '../utils/units';
 import { DEFAULT_MAX_POWER_STEP_PERCENT_PER_MIN } from '../engine/bufferStorage';
@@ -78,6 +82,59 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
  */
 const HEAT_LOSS_MIN = 1;
 const HEAT_LOSS_MAX = 1000;
+
+/**
+ * Abgleich-Armatur (Rücklaufverschraubung bzw. Strangregulierventil):
+ * Typ, Einstellung in Umdrehungen, kV-Wert und Druckverlust beim aktuellen
+ * Volumenstrom.
+ */
+function FittingEditor({ kind, value, onChange, flowM3h, hint }: {
+  kind: FittingKind;
+  value: FittingSetting | undefined;
+  onChange: (v: FittingSetting | undefined) => void;
+  flowM3h?: number;
+  hint?: string;
+}) {
+  const options = fittingsOfKind(kind);
+  const f = getFitting(value?.type);
+  const setting = f ? Math.min(fittingMaxSetting(f), Math.max(fittingMinSetting(f), value?.setting ?? fittingMaxSetting(f))) : 0;
+  const kv = f ? fittingKv(f, setting) : undefined;
+  const dpMbar = kv !== undefined && flowM3h !== undefined ? 1000 * (flowM3h / kv) ** 2 : undefined;
+  return (
+    <>
+      <Field label="Typ">
+        <select
+          className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
+          value={f?.id ?? ''}
+          onChange={e => {
+            const nf = getFitting(e.target.value);
+            onChange(nf ? { type: nf.id, setting: fittingMaxSetting(nf) } : undefined);
+          }}
+        >
+          <option value="">{kind === 'lockshield' ? 'keine / nicht berücksichtigt' : 'kein Strangregulierventil'}</option>
+          {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+      </Field>
+      {f && (
+        <>
+          <Field label="Einstellung">
+            <NumInput
+              value={setting}
+              onChange={v => onChange({ type: f.id, setting: v })}
+              min={fittingMinSetting(f)} max={fittingMaxSetting(f)} step={f.step} unit="U"
+            />
+          </Field>
+          <p className="text-xs text-gray-600">
+            kV = {kv!.toFixed(3).replace('.', ',')} m³/h
+            {dpMbar !== undefined && <> · Δp = {dpMbar.toFixed(1).replace('.', ',')} mbar bei {flowM3h!.toFixed(3).replace('.', ',')} m³/h</>}
+          </p>
+          <p className="text-xs text-gray-400">{f.description}. Quelle: {f.source}</p>
+          {hint && <p className="text-xs text-gray-400">{hint}</p>}
+        </>
+      )}
+    </>
+  );
+}
 
 /** Heizkörperleistung: direkt eingeben oder nach Bauart aus einer Herstellertabelle. */
 function RadiatorRatingEditor({ data, onUpdate }: { data: RadiatorData; onUpdate: (d: Partial<RadiatorData>) => void }) {
@@ -1166,6 +1223,19 @@ function RadiatorPanel({
           </>
         )}
       </Section>
+      {!isFloor && (
+        <Section title="Rücklaufverschraubung">
+          <FittingEditor
+            kind="lockshield"
+            value={data.lockshield}
+            onChange={v => onUpdate({ lockshield: v })}
+            flowM3h={opPoint?.flowM3h}
+            hint={insert && insert.presetCount === 1
+              ? 'Das Thermostatventil hat keine Voreinstellung – „⚙ Voreinstellungen auslegen“ stellt die Rücklaufverschraubung ein.'
+              : 'Bleibt bei „⚙ Voreinstellungen auslegen“ wie eingestellt (abgeglichen wird über die Ventilvoreinstellung).'}
+          />
+        </Section>
+      )}
       <Section title="Raummodell">
         <Field label="Starttemperatur">
           <NumInput value={data.roomStartTemp} onChange={v => onUpdate({ roomStartTemp: v })} min={-10} max={40} unit="°C" />
@@ -1767,9 +1837,12 @@ function MixerPanel({ nodeId, data, onUpdate }: { nodeId: string; data: MixerDat
   );
 }
 
-function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<PipeData>) => void }) {
+function PipePanel({ edgeId, data, onUpdate }: { edgeId: string; data: PipeData; onUpdate: (p: Partial<PipeData>) => void }) {
   const currentZeta = data.zetaValue ?? 0;
+  const hyd = useHydraulics();
+  const flowM3h = hyd && !hyd.error ? hyd.edgeFlows.get(edgeId) : undefined;
   return (
+    <>
     <Section title="Rohr">
       <Field label="Innendurchmesser">
         <NumInput value={data.innerDiameter} onChange={v => onUpdate({ innerDiameter: v })} min={6} max={150} step={1} unit="mm" />
@@ -1797,6 +1870,16 @@ function PipePanel({ data, onUpdate }: { data: PipeData; onUpdate: (p: Partial<P
       </div>
       <p className="text-xs text-gray-400 pt-2">Berechnung mit doppelter Länge (VL + RL) · Druckabfall: Δp = λ(L/D) + ζ</p>
     </Section>
+    <Section title="Strangregulierventil">
+      <FittingEditor
+        kind="balancing"
+        value={data.balancingValve}
+        onChange={v => onUpdate({ balancingValve: v })}
+        flowM3h={flowM3h}
+        hint="„⚙ Voreinstellungen auslegen“ stellt das Ventil so ein, dass der Strang die Summe der Auslegungsvolumenströme seiner Heizkörper erhält."
+      />
+    </Section>
+    </>
   );
 }
 
@@ -1993,6 +2076,7 @@ export function PropertiesPanel({ selectedNode, selectedEdge, onUpdateNode, onUp
         {selectedEdge && (
           <PipePanel
             key={selectedEdge.id}
+            edgeId={selectedEdge.id}
             data={selectedEdge.data as PipeData}
             onUpdate={p => onUpdateEdge(selectedEdge.id, p)}
           />

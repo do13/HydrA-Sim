@@ -19,7 +19,7 @@
  */
 
 import type { HydraNode, PipeEdgeData, GlobalParams, RadiatorData, SourceData, BufferData } from '../types';
-import { solveHydraulics, valveControlOf, emitterSeriesR } from './hydraulics';
+import { solveHydraulics, valveControlOf, emitterSeriesR, lockshieldR } from './hydraulics';
 import { designHeatLoadW } from './thermodynamics';
 import { computeEmitterHeat } from './emitter';
 import { isFloorHeating } from './floorHeating';
@@ -27,6 +27,8 @@ import {
   DEFAULT_DESIGN_DEVIATION_K, DEFAULT_VALVE_INSERT_ID, DEFAULT_FLOOR_VALVE_INSERT_ID,
   designValvePreset, getValveInsert, valveKvsAt, valveRegulatedFlowM3h, type ValveInsert,
 } from '../utils/valveInserts';
+import { getFitting, fittingKv, fittingMaxSetting, designFittingSetting } from '../utils/fittings';
+import type { PipeData } from '../types';
 
 export interface ValveDesignResult {
   nodeId: string;
@@ -46,6 +48,25 @@ export interface ValveDesignResult {
   designFlowM3h: number;
   /** Volumenstrom-Begrenzung durch einen Differenzdruckregler [m³/h] (falls vorhanden). */
   regulatedFlowM3h?: number;
+  /**
+   * Eingestellte Rücklaufverschraubung [Umdrehungen] – nur, wenn sie den
+   * Abgleich übernimmt (Thermostatventil ohne Voreinstellung).
+   */
+  lockshieldSetting?: number;
+}
+
+/** Auslegung eines Strangregulierventils. */
+export interface BalancingDesignResult {
+  edgeId: string;
+  valveType: string;
+  /** Einstellung [Umdrehungen]. */
+  setting: number;
+  /** kV-Wert bei dieser Einstellung [m³/h]. */
+  kv: number;
+  /** Soll-Volumenstrom = Summe der Auslegungsvolumenströme dahinter [m³/h]. */
+  targetFlowM3h: number;
+  /** Druckverlust am Ventil beim Soll-Volumenstrom [Pa]. */
+  valveDpPa: number;
 }
 
 /** Vorlauftemperatur des statischen Abgleichs (Puffer → Quelle → Designwert). */
@@ -100,9 +121,9 @@ export function designValvePresets(
   nodes: HydraNode[],
   edges: PipeEdgeData[],
   globalParams: GlobalParams,
-): { results: ValveDesignResult[]; error?: string; converged: boolean } {
+): { results: ValveDesignResult[]; balancing: BalancingDesignResult[]; error?: string; converged: boolean } {
   const radiatorNodes = nodes.filter(n => n.type === 'radiator');
-  if (radiatorNodes.length === 0) return { results: [], converged: true };
+  if (radiatorNodes.length === 0) return { results: [], balancing: [], converged: true };
 
   const supplyTemp = resolveSupplyTemp(nodes, globalParams);
   const radiatorTemps = new Map(
@@ -127,9 +148,16 @@ export function designValvePresets(
     const roomAtDesign = switched ? d.targetTemp : d.targetTemp - designDeviationK;
     const flow_req = flowForHeat(Q_req, T_VL, roomAtDesign, d);
 
-    // Fußbodenheizung bzw. Rücklauf-Fußbodenheizung: Heizkreisrohr und RTB
-    // (voll offen) liegen in Reihe zum Ventil und verbrauchen Druck.
-    const loopR = emitterSeriesR(d, 1);
+    // Rücklaufverschraubung übernimmt den Abgleich, wenn das Thermostatventil
+    // keine Voreinstellung hat: dann wird sie selbst ausgelegt und ist hier
+    // nicht Teil des festen Reihenwiderstands.
+    const ls = getFitting(d.lockshield?.type);
+    const designLockshield = !!ls && ls.kind === 'lockshield' && insert.presetCount === 1;
+
+    // Fußbodenheizung bzw. Rücklauf-Fußbodenheizung: Heizkreisrohr, RTB
+    // (voll offen) und eine fest eingestellte Rücklaufverschraubung liegen in
+    // Reihe zum Ventil und verbrauchen Druck.
+    const loopR = emitterSeriesR(d, 1) - (designLockshield ? lockshieldR(d) : 0);
     const valveDp = (flow: number) => Math.max(1, dpAvail - loopR * (flow / 3600) ** 2);
     const kvFor = (flow: number) => flow / Math.sqrt(valveDp(flow) / 1e5);
 
@@ -152,7 +180,17 @@ export function designValvePresets(
     // maßgebend – die Auswahl berücksichtigt deshalb den verfügbaren Druck
     // (am Ventil, also ohne den Verlust des Heizkreisrohrs).
     const valvePreset = designValvePreset(insert, kVs, deviationK, loopR > 0 ? valveDp(flow_req) : dpAvail);
+
+    // Rücklaufverschraubung: 1/kV² addiert sich in Reihe →
+    // kV_RL = 1 / √(1/kV_soll² − 1/kV_Ventil²)
+    let lockshieldSetting: number | undefined;
+    if (designLockshield && ls) {
+      const kvIns = valveKvsAt(insert, valvePreset, deviationK);
+      const inv = 1 / (kVs * kVs) - 1 / (kvIns * kvIns);
+      lockshieldSetting = inv > 0 ? designFittingSetting(ls, 1 / Math.sqrt(inv)) : fittingMaxSetting(ls);
+    }
     return {
+      lockshieldSetting,
       nodeId: node.id,
       valveType: insert.id,
       valvePreset,
@@ -174,19 +212,43 @@ export function designValvePresets(
       const preset = presets.get(n.id);
       const insert = preset != null ? insertOf(n) : undefined;
       if (preset == null || !insert) return n;
-      return { ...n, data: { ...n.data, valveType: insert.id, valvePreset: preset } } as HydraNode;
+      const d = n.data as RadiatorData;
+      const ls = lockshieldSettings.get(n.id);
+      const lockshield = ls != null && d.lockshield ? { ...d.lockshield, setting: ls } : d.lockshield;
+      return { ...n, data: { ...n.data, valveType: insert.id, valvePreset: preset, lockshield } } as HydraNode;
+    });
+
+  // Strangregulierventile: Kanten mit bekanntem Ventiltyp
+  const balancingEdges = edges.filter(e => getFitting((e.data as PipeData | undefined)?.balancingValve?.type)?.kind === 'balancing');
+  const applyBalancing = (): PipeEdgeData[] =>
+    balancingEdges.length === 0 ? edges : edges.map(e => {
+      const st = balSettings.get(e.id);
+      if (st == null) return e;
+      const pd = e.data as PipeData;
+      return { ...e, data: { ...pd, balancingValve: { ...pd.balancingValve!, setting: st } } } as PipeEdgeData;
     });
 
   // Start: alle Ventile vollständig geöffnet (größte Voreinstellung)
   const presets = new Map<string, number>(
     radiatorNodes.map(n => [n.id, insertOf(n)?.presetCount ?? 1])
   );
+  // Rücklaufverschraubungen, die den Abgleich übernehmen, und Strangventile
+  // starten ebenfalls voll offen.
+  const lockshieldSettings = new Map<string, number>();
+  for (const n of radiatorNodes) {
+    const ls = getFitting((n.data as RadiatorData).lockshield?.type);
+    if (ls?.kind === 'lockshield' && insertOf(n)?.presetCount === 1) lockshieldSettings.set(n.id, fittingMaxSetting(ls));
+  }
+  const balSettings = new Map<string, number>(
+    balancingEdges.map(e => [e.id, fittingMaxSetting(getFitting((e.data as PipeData).balancingValve!.type)!)])
+  );
 
   let results: ValveDesignResult[] = [];
-  const MAX_ITERATIONS = 12;
+  let balancing: BalancingDesignResult[] = [];
+  const MAX_ITERATIONS = balancingEdges.length > 0 || lockshieldSettings.size > 0 ? 40 : 12;
   for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
-    const hydraulics = solveHydraulics(applyPresets(presets), edges, radiatorTemps, { supplyTemp });
-    if (hydraulics.error) return { results: [], error: hydraulics.error, converged: false };
+    const hydraulics = solveHydraulics(applyPresets(presets), applyBalancing(), radiatorTemps, { supplyTemp });
+    if (hydraulics.error) return { results: [], balancing: [], error: hydraulics.error, converged: false };
 
     results = [];
     for (const node of radiatorNodes) {
@@ -199,11 +261,48 @@ export function designValvePresets(
       if (r) results.push(r);
     }
 
+    // Strangregulierventile: Soll-Volumenstrom = Summe der Auslegungs-
+    // volumenströme der Heizkörper dahinter. Bei gleichem Differenzdruck am
+    // Strangabgang wird der Ventilwiderstand um die Differenz zwischen dem
+    // jetzigen und dem Soll-Widerstand des Strangs verändert.
+    const designFlow = new Map(results.map(r => [r.nodeId, r.designFlowM3h]));
+    const nextBal = new Map<string, number>();
+    balancing = [];
+    for (const e of balancingEdges) {
+      const f = getFitting((e.data as PipeData).balancingValve!.type)!;
+      const leaves = hydraulics.edgeLeaves?.get(e.id);
+      const head = hydraulics.edgeHeads?.get(e.id);
+      const qNow = hydraulics.edgeFlows.get(e.id) ?? 0;
+      // nur Stränge, hinter denen ausschließlich ausgelegte Heizkörper liegen
+      if (!leaves?.length || head === undefined || qNow <= 1e-9 || leaves.some(id => !designFlow.has(id))) continue;
+      const qTarget = leaves.reduce((sum, id) => sum + designFlow.get(id)!, 0);
+      if (qTarget <= 1e-9) continue;
+      const cur = balSettings.get(e.id)!;
+      const rOf = (kv: number) => 1e5 / (kv / 3600) ** 2;
+      const rValveNow = rOf(fittingKv(f, cur));
+      // Widerstände in Pa/(m³/s)² – Volumenströme daher in m³/s
+      const rValveNew = rValveNow + head / (qTarget / 3600) ** 2 - head / (qNow / 3600) ** 2;
+      const kvReq = rValveNew > 0 ? 3600 * Math.sqrt(1e5 / rValveNew) : Infinity;
+      const setting = designFittingSetting(f, kvReq);
+      nextBal.set(e.id, setting);
+      const kv = fittingKv(f, setting);
+      balancing.push({
+        edgeId: e.id, valveType: f.id, setting, kv, targetFlowM3h: qTarget,
+        valveDpPa: 1e5 * (qTarget / kv) ** 2,
+      });
+    }
+
     let changed = false;
     for (const r of results) {
       if (presets.get(r.nodeId) !== r.valvePreset) { presets.set(r.nodeId, r.valvePreset); changed = true; }
+      if (r.lockshieldSetting !== undefined && lockshieldSettings.get(r.nodeId) !== r.lockshieldSetting) {
+        lockshieldSettings.set(r.nodeId, r.lockshieldSetting); changed = true;
+      }
     }
-    if (!changed) return { results, converged: true };
+    for (const [id, st] of nextBal) {
+      if (balSettings.get(id) !== st) { balSettings.set(id, st); changed = true; }
+    }
+    if (!changed) return { results, balancing, converged: true };
   }
-  return { results, converged: false };
+  return { results, balancing, converged: false };
 }
