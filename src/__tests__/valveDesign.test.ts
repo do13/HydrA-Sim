@@ -251,3 +251,30 @@ describe('Auslegungsspreizung bei offenen Ventilen', () => {
     expect(ctrl.designFlowM3h).toBeCloseTo(ctrl.designHeatW! / (975 * 4180 * 4) * 3600, 6);
   });
 });
+
+describe('Durchflussmesser bei hohem Differenzdruck', () => {
+  it('die Stellung gibt genau den angezeigten Durchfluss frei, auch über der Δp-Grenze', async () => {
+    const { solveStaticBalance } = await import('../engine/balanceReport');
+    const fm = { valveType: 'VerteilerFlowmeter', nominalPower: 800, valveControl: 'open' };
+    const net = twoRadiatorNetwork([fm, fm]);
+    // 40 kPa Pumpendruck: am Ventil deutlich mehr als die 100-mbar-Grenze
+    const gp = { ...net.globalParams, designSupplyTemp: 45 };
+    const nodes = net.nodes.map(n => n.id === 'pump'
+      ? { ...n, data: { ...n.data, constantPressure: 40000 } } : n) as HydraNode[];
+    (nodes.find(n => n.id === 'src')!.data as SourceData).supplyTemp = 45;
+    const d = designValvePresets(nodes, net.edges, gp);
+    expect(d.results).toHaveLength(2);
+    const designed = nodes.map(n => {
+      const r = d.results.find(x => x.nodeId === n.id);
+      return r ? { ...n, data: { ...n.data, valvePreset: r.valvePreset, valveFlowSettingLpm: r.flowSettingLpm } } : n;
+    }) as HydraNode[];
+    const h = solveStaticBalance(designed, net.edges, gp);
+    for (const r of d.results) {
+      expect(r.flowSettingLpm).toBeGreaterThan(0);
+      const lpm = h.radiatorFlows.find(f => f.nodeId === r.nodeId)!.flowM3h * 1000 / 60;
+      // Stellung auf 0,01 aufgerundet → höchstens wenige Prozent darüber
+      expect(lpm).toBeGreaterThanOrEqual(r.flowSettingLpm! * 0.99);
+      expect(lpm).toBeLessThan(r.flowSettingLpm! * 1.05);
+    }
+  });
+});

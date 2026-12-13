@@ -244,8 +244,11 @@ export function designValvePresets(
     // Erforderlicher kV-Wert bei der Auslegungs-Regeldifferenz
     let kVs = kvFor(flow_req);
 
-    // Untergrenze: Ventil-Δp darf kvsMaxDpRadiator nicht überschreiten
-    const kVs_min = flow_req / Math.sqrt(kvsMaxDpRadiator / 1e5);
+    // Untergrenze: Ventil-Δp darf kvsMaxDpRadiator nicht überschreiten.
+    // Nicht bei Durchflussmessern (stufenlos): Dort wird der Volumenstrom
+    // direkt eingestellt, ein Überschuss an Differenzdruck wird am Ventil
+    // abgedrosselt – sonst gäbe die Stellung mehr frei als angezeigt.
+    const kVs_min = insert.stepless ? 0 : flow_req / Math.sqrt(kvsMaxDpRadiator / 1e5);
     // Obergrenze aus maximalem Volumenstrom (voll geöffnet)
     const kVs_maxFlow = kvFor(kvsMaxFlowRadiator);
     // Obergrenze aus minimaler Spreizung (voll geöffnet)
