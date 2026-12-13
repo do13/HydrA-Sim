@@ -473,6 +473,10 @@ export interface ReportMeta {
   author?: string;
   /** Freitext-Bemerkungen */
   notes?: string;
+  /** Herkunft der Raumheizlast (Zeile „Grundlage“). Nicht gesetzt: Standardtext zur vereinfachten Heizlast. */
+  heatLoadBasis?: string;
+  /** Hinweis unter den Unterschriften. Nicht gesetzt: Standardhinweis zum VdZ-Formular. */
+  footerNote?: string;
   /** Hydraulikschema mitdrucken (Standard: ja). */
   includeSchematic?: boolean;
   /** Simulationsergebnisse mitdrucken, wenn eine Simulation vorliegt (Standard: ja). */

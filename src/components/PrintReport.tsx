@@ -37,6 +37,32 @@ interface Props {
   simulation?: PrintSimulation;
 }
 
+/** Zeile „Grundlage“, solange im Projekt keine eigene Herkunft der Heizlast eingetragen ist. */
+const DEFAULT_HEAT_LOAD_BASIS =
+  'Raumweise Heizlast aus Wärmeverlust × (Raumsolltemperatur − Außentemperatur), vereinfacht – keine Heizlastberechnung nach DIN EN 12831.';
+/** Hinweis unter den Unterschriften, solange im Projekt kein eigener eingetragen ist. */
+const DEFAULT_FOOTER_NOTE =
+  'Angelehnt an die Inhalte des VdZ-Formulars „Bestätigung des hydraulischen Abgleichs“; kein offizielles Formular.';
+
+/** Gedruckter Text mit Projektwert; „Standardtext“ (nur am Bildschirm) setzt ihn zurück. */
+function EditableText({ value, fallback, onChange, title, placeholder, className = '' }: {
+  value: string | undefined; fallback: string; onChange: (v: string | undefined) => void;
+  title: string; placeholder: string; className?: string;
+}) {
+  return (
+    <>
+      <textarea rows={1}
+        className={`field-sizing-content block w-full resize-none border-b border-dashed border-gray-300 bg-transparent outline-none ${className}`}
+        value={value ?? fallback} onChange={e => onChange(e.target.value)} title={title} placeholder={placeholder} />
+      {value != null && (
+        <button type="button" className="no-print text-[9px] text-blue-700 underline" onClick={() => onChange(undefined)}>
+          Standardtext
+        </button>
+      )}
+    </>
+  );
+}
+
 const fmt = (v: number | undefined, d = 1) => (v == null || !Number.isFinite(v) ? '—' : v.toFixed(d).replace('.', ','));
 
 function Th({ children, right }: { children: ReactNode; right?: boolean }) {
@@ -109,9 +135,11 @@ export function PrintReport({ nodes, edges, globalParams, projectName, onUpdateM
             <tr>
               <Td className="font-semibold">Grundlage</Td>
               <Td>
-                Raumweise Heizlast aus Wärmeverlust × (T<sub>Soll</sub> − T<sub>außen</sub>), vereinfacht – keine
-                Heizlastberechnung nach DIN EN 12831. Rohrnetz berechnet. Ventilvoreinstellung für eine
-                Regeldifferenz von {fmt(report.designDeviationK)} K.
+                <EditableText value={meta.heatLoadBasis} fallback={DEFAULT_HEAT_LOAD_BASIS}
+                  onChange={v => set({ heatLoadBasis: v })}
+                  title="Herkunft der Raumheizlast – wird mit dem Projekt gespeichert"
+                  placeholder="z. B. Heizlastberechnung nach DIN EN 12831 vom …" />
+                Rohrnetz berechnet. Ventilvoreinstellung für eine Regeldifferenz von {fmt(report.designDeviationK)} K.
               </Td>
             </tr>
           </tbody>
@@ -256,7 +284,7 @@ export function PrintReport({ nodes, edges, globalParams, projectName, onUpdateM
 
         <div className="mt-3 break-inside-avoid">
           <b>Bemerkungen</b>
-          <textarea className="mt-0.5 block min-h-[14mm] w-full resize-y border border-gray-300 p-1 text-[10px] outline-none print:resize-none print:border-gray-400"
+          <textarea className="field-sizing-content mt-0.5 block min-h-[14mm] w-full resize-none border border-gray-300 p-1 text-[10px] outline-none print:resize-none print:border-gray-400"
             value={meta.notes ?? ''} onChange={e => set({ notes: e.target.value })}
             placeholder="z. B. eingestellte Pumpenstufe, Abweichungen, durchgeführte Arbeiten" />
         </div>
@@ -265,9 +293,12 @@ export function PrintReport({ nodes, edges, globalParams, projectName, onUpdateM
           <div className="border-t border-black pt-0.5">Ort, Datum</div>
           <div className="border-t border-black pt-0.5">Unterschrift Fachbetrieb</div>
         </div>
-        <p className="mt-3 text-[8px] text-gray-500">
-          Angelehnt an die Inhalte des VdZ-Formulars „Bestätigung des hydraulischen Abgleichs“; kein offizielles Formular.
-        </p>
+        <div className="mt-3 text-[8px] text-gray-500">
+          <EditableText value={meta.footerNote} fallback={DEFAULT_FOOTER_NOTE}
+            onChange={v => set({ footerNote: v })}
+            title="Hinweis am Ende des Berichts – wird mit dem Projekt gespeichert"
+            placeholder="Hinweis am Ende des Berichts (leer: kein Hinweis)" />
+        </div>
       </div>
 
       {includeSimulation && simulation && (
