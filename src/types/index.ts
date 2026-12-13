@@ -475,6 +475,8 @@ export interface ReportMeta {
   notes?: string;
   /** Hydraulikschema mitdrucken (Standard: ja). */
   includeSchematic?: boolean;
+  /** Simulationsergebnisse mitdrucken, wenn eine Simulation vorliegt (Standard: ja). */
+  includeSimulation?: boolean;
 }
 
 let _idCounter = Date.now();

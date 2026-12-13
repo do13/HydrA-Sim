@@ -35,6 +35,7 @@ import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
 import { designStateRoomTemps, designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
 import { PrintReport } from './components/PrintReport';
+import { simulationInputKey } from './engine/simulationSummary';
 import { updateEmitterInRoom } from './engine/rooms';
 import type { RadiatorFlow, MixerResult } from './engine/hydraulics';
 import { exportNetworkJSON, parseNetworkJSON, encodeStateToUrl, decodeStateFromUrl, getShareLink, getStateFromUrlHash } from './utils/export';
@@ -93,6 +94,8 @@ function FlowApp() {
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [simBalance, setSimBalance] = useState<EnergyBalance | null>(null);
   const [simTruncated, setSimTruncated] = useState(false);
+  /** Zeitpunkt und Eingabe-Kennung des letzten Laufs (Druckbericht: „noch aktuell?“). */
+  const [simRunInfo, setSimRunInfo] = useState<{ at: Date; inputKey: string } | null>(null);
   const [simRunning, setSimRunning] = useState(false);
   const [selectedTimeIdx, setSelectedTimeIdx] = useState<number | null>(null);
   // Panelhöhe der Ergebnisansicht (per Ziehgriff veränderbar, wird gemerkt)
@@ -356,6 +359,7 @@ function FlowApp() {
         setSimResult(result);
         setSimBalance(balance ?? null);
         setSimTruncated(truncated);
+        setSimRunInfo({ at: new Date(), inputKey: simulationInputKey(nodes, edges, globalParams) });
         // Auto-select first data point to show initial state correctly
         setSelectedTimeIdx(0);
         // Also show hydraulic result from first step
@@ -710,6 +714,10 @@ function FlowApp() {
             projectName={projectName}
             onUpdateMeta={reportMeta => setGlobalParams(prev => ({ ...prev, reportMeta }))}
             onClose={() => setShowPrint(false)}
+            simulation={simResult && simRunInfo ? {
+              result: simResult, balance: simBalance, truncated: simTruncated,
+              runAt: simRunInfo.at, inputKey: simRunInfo.inputKey,
+            } : undefined}
           />
         )}
         {simResult && (
