@@ -15,6 +15,7 @@ import type { SimulationResult, EnergyBalance } from '../engine/simulation';
 import { summarizeSimulation, simulationInputKey, simulationSeries, type Range } from '../engine/simulationSummary';
 import { TimeChart, RoomDeviationChart, LegendKey, type TimeSeries } from './PrintCharts';
 import { SERIES_COLORS } from './printChartColors';
+import { ZoomPan } from './ZoomPan';
 
 /** Ergebnis des letzten Simulationslaufs, wie es die App vorhält. */
 export interface PrintSimulation {
@@ -308,7 +309,9 @@ export function PrintReport({ nodes, edges, globalParams, projectName, onUpdateM
       {includeSchematic && (
         <div className="print-landscape mx-auto my-4 bg-white p-[10mm] shadow print:m-0 print:p-0 print:shadow-none" style={{ width: '297mm' }}>
           <h2 className="mb-2 text-[13px] font-bold">Hydraulikschema – {projectName || 'Projekt'}</h2>
-          <HydraulicSchematic nodes={nodes} edges={edges} hydraulics={report.hydraulics} roomStatus={roomStatus} />
+          <ZoomPan>
+            <HydraulicSchematic nodes={nodes} edges={edges} hydraulics={report.hydraulics} roomStatus={roomStatus} />
+          </ZoomPan>
           <SchematicLegend />
           <p className="mt-1 text-[8px] text-gray-600">
             Werte aus dem statischen Abgleich: Volumenstrom in l/h, Leistung, Rücklauftemperatur und verfügbarer

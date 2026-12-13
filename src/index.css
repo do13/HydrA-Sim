@@ -14,6 +14,8 @@
   .print-landscape { page: landscape; break-before: page; width: auto !important; }
   .print-root input, .print-root textarea { border: none !important; }
   .print-root input::placeholder, .print-root textarea::placeholder { color: transparent; }
+  /* Bildschirm-Zoom des Hydraulikschemas (ZoomPan) nicht mitdrucken */
+  .print-root .zoom-content { transform: none !important; }
   tr, .break-inside-avoid { break-inside: avoid; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

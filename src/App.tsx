@@ -45,6 +45,7 @@ import { exampleProjects } from './utils/examples';
 import standardProjectJson from '../examples/hydra-sim-standardprojekt.json';
 import { formatPressure } from './utils/units';
 import { applyValveSettings, collectValveSettings } from './utils/valveSnapshots';
+import { useCanvasPinch } from './components/useCanvasPinch';
 import {
   addVersion, deleteProject as deleteStoredProject, deleteVersion as deleteStoredVersion,
   readProjects, writeProjects, type StoredProject, type StoredVersion,
@@ -85,6 +86,10 @@ const initialNodes: HydraNode[] = standardProject.nodes;
 const initialEdges: PipeEdgeData[] = standardProject.edges;
 const initialGlobalParams: GlobalParams = standardProject.globalParams;
 const initialProjectName = standardProject.name?.trim() || 'Unbenanntes Projekt';
+
+/** Zoomgrenzen der Zeichenfläche (React Flow und Zwei-Finger-Geste). */
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 2;
 
 function FlowApp() {
   const [nodes, setNodes, onNodesChange] = useNodesState<HydraNode>(initialNodes);
@@ -226,6 +231,8 @@ function FlowApp() {
   }, [applyNetwork]);
 
   const { screenToFlowPosition } = useReactFlow();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  useCanvasPinch(canvasRef, MIN_ZOOM, MAX_ZOOM);
 
   /**
    * Auswahl bereits beim **Drücken** setzen.
@@ -238,6 +245,7 @@ function FlowApp() {
    */
   const handleSelectOnPointerDown = useCallback((e: React.PointerEvent) => {
     if (e.button !== 0) return;                        // nur linke Maustaste
+    if (!e.isPrimary) return;                          // zweiter Finger (Zoom-Geste) wählt nichts aus
     if (e.shiftKey || e.ctrlKey || e.metaKey) return;  // Mehrfachauswahl → React Flow
     const el = e.target as HTMLElement | null;
     if (!el || typeof el.closest !== 'function') return;
@@ -650,7 +658,7 @@ function FlowApp() {
             onApplyKvsSnapshot={handleApplyKvsSnapshot}
           />
 
-          <div className="flex-1 relative" onDragOver={onDragOver} onDrop={onDrop} onPointerDownCapture={handleSelectOnPointerDown}>
+          <div ref={canvasRef} className="flex-1 relative" style={{ touchAction: 'none' }} onDragOver={onDragOver} onDrop={onDrop} onPointerDownCapture={handleSelectOnPointerDown}>
             <ReactFlow
               nodes={nodes}
               edges={edges}
@@ -666,8 +674,8 @@ function FlowApp() {
               deleteKeyCode={['Backspace', 'Delete']}
               snapToGrid
               snapGrid={[10, 10]}
-              minZoom={0.3}
-              maxZoom={2}
+              minZoom={MIN_ZOOM}
+              maxZoom={MAX_ZOOM}
             >
               <Background color="#d1d5db" gap={20} size={1} />
               <Controls />
