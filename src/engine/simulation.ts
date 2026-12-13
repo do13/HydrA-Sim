@@ -251,7 +251,12 @@ export function runSimulation(
   let generatorPowerW  = 0;
   let generatorIntegral = 0; // accumulated error integral for PI controller [K·s]
   let primaryFlowM3h   = genData?.pumpConstantFlow ?? 0.6;
-  let T_gen_inlet = bufLayers > 0 ? bufferTemps[bufferTemps.length - 1] : fixedSupplyTemp;
+  // Startwert des Erzeuger-Eintritts: Pufferkopf bzw. feste Quelle; ein direkt
+  // angeschlossener Erzeuger (ohne Puffer und Wärmequelle) startet auf seinem
+  // Sollwert – sonst läge der erste Vorlauf auf dem Quellen-Standardwert (70 °C).
+  let T_gen_inlet = bufLayers > 0
+    ? bufferTemps[bufferTemps.length - 1]
+    : !sourceNode && genData?.targetTemp != null ? genData.targetTemp : fixedSupplyTemp;
   // Bypass control uses heating-circuit-only flow (radiators, no bypass) to avoid self-oscillation
   let lastHeatingFlowM3h = primaryFlowM3h;
   // Tatsächlicher Volumenstrom des hydraulischen Kreises (Ergebnis des Solvers).

@@ -52,10 +52,19 @@ function powerSeries(nodes: HydraNode[], edges: PipeEdgeData[]) {
   return runSimulation(nodes, edges, params).result.map(p => p.buffer!.generatorPowerW);
 }
 
+describe('Start eines direkt angeschlossenen Erzeugers', () => {
+  it('der erste Vorlauf liegt beim Sollwert, nicht beim Quellen-Standardwert 70 °C', () => {
+    const { nodes, edges } = makeLoop({ targetTemp: 40 });
+    const first = runSimulation(nodes, edges, params).result[0];
+    expect(first.supplyTemp).toBeLessThanOrEqual(40 + 1e-6);
+  });
+});
+
 describe('Schrittbegrenzung des Erzeuger-Reglers (Slew Rate)', () => {
   it('begrenzt die Leistungsänderung je Schritt auf X % der Maximalleistung pro 60 s', () => {
     const { nodes, edges } = makeLoop({ maxPower: 8000, maxPowerStepPercentPerMin: 30 });
-    const p = powerSeries(nodes, edges);
+    // eine Stunde: der Erzeuger startet auf dem Sollwert und rampt erst mit dem Auskühlen hoch
+    const p = runSimulation(nodes, edges, { ...params, simDuration: 3600 }).result.map(x => x.buffer!.generatorPowerW);
     const maxStep = 8000 * 0.30; // W je 60 s (dt = 60 s)
 
     for (let i = 1; i < p.length; i++) {
