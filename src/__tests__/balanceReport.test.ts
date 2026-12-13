@@ -30,6 +30,18 @@ describe('Druckbericht hydraulischer Abgleich', () => {
     expect(r.pump?.pressureMbar).toBeGreaterThan(0);
   });
 
+  it('zeigt Bauart und Maße: aus der Herstellertabelle oder als eingetragener Text', () => {
+    const rad = nodes.find(n => n.type === 'radiator' && !(n.data as RadiatorData).floorArea)!;
+    const withText = nodes.map(n => n.id === rad.id
+      ? { ...n, data: { ...n.data, catalog: undefined, designation: 'Typ 21, 600 × 600 mm' } } : n) as HydraNode[];
+    expect(buildBalanceReport(withText, edges, gp).emitters.find(e => e.nodeId === rad.id)!.emitter).toMatch(/^Typ 21, 600 × 600 mm/);
+    const withCatalog = nodes.map(n => n.id === rad.id
+      ? { ...n, data: { ...n.data, designation: 'wird ignoriert', catalog: { maker: 'kermi', type: '22', heightMm: 600, lengthMm: 1200 } } } : n) as HydraNode[];
+    const cat = buildBalanceReport(withCatalog, edges, gp).emitters.find(e => e.nodeId === rad.id)!.emitter;
+    expect(cat).toContain('Typ 22, 600 × 1200 mm');
+    expect(cat).not.toContain('ignoriert');
+  });
+
   it('listet Strangregulierventile mit Einstellung', () => {
     const e2 = edges.map((e, i) => i === 0 ? { ...e, data: { ...e.data!, balancingValve: { type: 'IMISTADDN15', setting: 2 } } } : e);
     const r2 = buildBalanceReport(nodes, e2, gp);

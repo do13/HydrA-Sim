@@ -135,6 +135,8 @@ function emitterText(d: RadiatorData): string {
   if (d.catalog) {
     const m = getRadiatorMaker(d.catalog.maker);
     t = `${m ? m.name.replace(/ \(.*\)$/, '') + ' ' : ''}Typ ${d.catalog.type}, ${d.catalog.heightMm} × ${d.catalog.lengthMm} mm`;
+  } else if (d.designation?.trim()) {
+    t = d.designation.trim();
   }
   const f = floorPartOf(d);
   if (f && !isFloorHeating(d)) t += ` + Rücklauf-FBH ${fmt(f.floorArea ?? 0)} m²`;

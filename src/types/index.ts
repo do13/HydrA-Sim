@@ -98,6 +98,11 @@ export type RadiatorData = Record<string, unknown> & {
    */
   catalog?: RadiatorCatalogSelection;
   /**
+   * Bauart und Maße als Text (z. B. „Typ 22, 600 × 1200 mm“), wenn die
+   * Leistung direkt eingegeben ist – nur zur Anzeige in Bericht und Schema.
+   */
+  designation?: string;
+  /**
    * Rücklaufverschraubung (in Reihe zum Ventil). Ihr Widerstand geht in den
    * Reihenwiderstand des Heizkörpers ein; die Auslegung stellt sie ein, wenn
    * das Thermostatventil selbst keine Voreinstellung hat.

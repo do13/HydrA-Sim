@@ -86,7 +86,8 @@ function nodeLines(n: HydraNode, h?: HydraulicResult): string[] {
       const room = roomNameOf(d);
       const lines = [
         ...(room ? [`Raum ${room}`] : []),
-        isFloorHeating(d) ? `FBH ${fmt(d.floorArea ?? 0)} m² · VA ${d.pipeSpacingCm ?? 15}` : `${d.nominalPower} W${d.catalog ? ` · Typ ${d.catalog.type} ${d.catalog.heightMm}×${d.catalog.lengthMm}` : ''}`,
+        ...(!isFloorHeating(d) && !d.catalog && d.designation?.trim() ? [d.designation.trim()] : []),
+        isFloorHeating(d) ? `FBH ${fmt(d.floorArea ?? 0)} m² · VA ${d.pipeSpacingCm ?? 15}` : `${Math.round(d.nominalPower)} W${d.catalog ? ` · Typ ${d.catalog.type} ${d.catalog.heightMm}×${d.catalog.lengthMm}` : ''}`,
         ins ? `${ins.name}${ins.presetCount > 1 ? ` / ${formatValveSetting(ins, d.valvePreset, d.valveFlowSettingLpm)}` : ''}` : `kVs ${d.kVs}`,
       ];
       const ls = getFitting(d.lockshield?.type);

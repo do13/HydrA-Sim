@@ -186,6 +186,9 @@ function RadiatorRatingEditor({ data, onUpdate }: { data: RadiatorData; onUpdate
         </>
       ) : (
         <>
+          <Field label="Bauart / Maße">
+            <TextInput value={data.designation ?? ''} onChange={v => onUpdate({ designation: v || undefined })} placeholder="z. B. Typ 22, 600 × 1200 mm" />
+          </Field>
           <Field label="Normleistung (75/65/20 °C)">
             <NumInput value={data.nominalPower} onChange={v => onUpdate({ nominalPower: v })} min={100} max={15000} step={50} unit="W" />
           </Field>
