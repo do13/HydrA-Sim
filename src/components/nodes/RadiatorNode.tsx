@@ -5,7 +5,7 @@ import { useHydraulics } from '../../context/HydraulicsContext';
 import { useTimeline } from '../../context/SimTimelineContext';
 import { formatPressure } from '../../utils/units';
 import { radiatorEquilibriumTemp, valveControlOf } from '../../engine/hydraulics';
-import { getValveInsert } from '../../utils/valveInserts';
+import { formatValveSetting, getValveInsert } from '../../utils/valveInserts';
 import { isFloorHeating, floorParams, floorPartOf, FLOOR_SURFACE_MAX_TEMP } from '../../engine/floorHeating';
 import { getFitting, fittingMaxSetting, formatFittingSetting } from '../../utils/fittings';
 import type { RadiatorData as RadiatorDataT } from '../../types';
@@ -98,7 +98,7 @@ export function RadiatorNode({ data, selected, id }: NodeProps<RadiatorNodeT>) {
         </div>
         <div className={`text-xs text-center ${c.sub}`}>
           {valveInsert
-            ? `${valveInsert.name} / ${data.valvePreset ?? valveInsert.presetCount}`
+            ? `${valveInsert.name} / ${formatValveSetting(valveInsert, data.valvePreset, data.valveFlowSettingLpm)}`
             : `kVs ${data.kVs}`}
           {lockshieldText(data) && <> · RL {lockshieldText(data)}</>}
           {' · '}{data.targetTemp} °C

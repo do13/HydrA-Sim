@@ -9,7 +9,7 @@ import type {
 } from '../types';
 import { isFloorHeating } from '../engine/floorHeating';
 import { roomNameOf } from '../engine/rooms';
-import { getValveInsert } from '../utils/valveInserts';
+import { formatValveSetting, getValveInsert } from '../utils/valveInserts';
 import { getFitting, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
 
 interface Props {
@@ -87,7 +87,7 @@ function nodeLines(n: HydraNode, h?: HydraulicResult): string[] {
       const lines = [
         ...(room ? [`Raum ${room}`] : []),
         isFloorHeating(d) ? `FBH ${fmt(d.floorArea ?? 0)} m² · VA ${d.pipeSpacingCm ?? 15}` : `${d.nominalPower} W${d.catalog ? ` · Typ ${d.catalog.type} ${d.catalog.heightMm}×${d.catalog.lengthMm}` : ''}`,
-        ins ? `${ins.name}${ins.presetCount > 1 ? ` / ${d.valvePreset ?? ins.presetCount}` : ''}` : `kVs ${d.kVs}`,
+        ins ? `${ins.name}${ins.presetCount > 1 ? ` / ${formatValveSetting(ins, d.valvePreset, d.valveFlowSettingLpm)}` : ''}` : `kVs ${d.kVs}`,
       ];
       const ls = getFitting(d.lockshield?.type);
       if (ls) lines.push(`RL ${ls.name.replace(/^(Heimeier|Danfoss) /, '')} ${formatFittingSetting(d.lockshield?.setting ?? fittingMaxSetting(ls))}`);

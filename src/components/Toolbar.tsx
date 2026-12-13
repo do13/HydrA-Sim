@@ -170,6 +170,23 @@ export function Toolbar({ globalParams, onUpdateGlobal, onComputeKvs, onGenerate
           min={1} max={15} step={0.5}
           unit="K"
         />
+        <label className="flex items-center gap-2 text-xs text-gray-600">
+          <input
+            type="checkbox"
+            checked={(globalParams.designSpreadK ?? 0) > 0}
+            onChange={e => onUpdateGlobal({ designSpreadK: e.target.checked ? 5 : undefined })}
+          />
+          Auf Spreizung auslegen (Volumenstrom = Last / Spreizung)
+        </label>
+        {(globalParams.designSpreadK ?? 0) > 0 && (
+          <NumField
+            label="Auslegungsspreizung"
+            value={globalParams.designSpreadK ?? 5}
+            onChange={v => onUpdateGlobal({ designSpreadK: v })}
+            min={1} max={20} step={0.5}
+            unit="K"
+          />
+        )}
         <button
           onClick={onComputeKvs}
           className="w-full bg-violet-600 hover:bg-violet-500 text-white font-semibold py-1.5 rounded-lg text-sm transition-colors"

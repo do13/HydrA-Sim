@@ -471,3 +471,41 @@ describe('Rücklauf-Fußbodenheizung', () => {
     expect(sim.result.at(-1)!.radiators[0].roomTemp).toBeLessThan(free.result.at(-1)!.radiators[0].roomTemp);
   });
 });
+
+describe('Mischerkreis ohne Bedarf (statischer Abgleich)', () => {
+  /** Alle Räume auf Soll: Thermostat- und Stellantriebsventile zu. */
+  const closedNet = () => mixedNet(
+    { valveControl: 'on-off', roomStartTemp: 21, valveType: DEFAULT_FLOOR_VALVE_INSERT_ID, valvePreset: 4 },
+  );
+  const temps = (nodes: HydraNode[]) => new Map(
+    nodes.filter(n => n.type === 'radiator').map(n => [n.id, (n.data as RadiatorData).roomStartTemp]));
+  const atSetpoint = (nodes: HydraNode[]) => nodes.map(n => n.id === 'rad'
+    ? { ...n, data: { ...n.data, roomStartTemp: 21 } } as HydraNode : n);
+
+  it('Pumpe fördert nicht in den geschlossenen Mischerzweig (Massenbilanz)', () => {
+    const { nodes, edges } = closedNet();
+    const all = atSetpoint(nodes);
+    const h = solveHydraulics(all, edges, temps(all), { supplyTemp: 70 });
+    expect(h.error).toBeUndefined();
+    expect(h.mixers![0].primaryFlowM3h).toBeLessThan(1e-6);
+    const branches = h.radiatorFlows.filter(f => !f.circuitId).reduce((s, f) => s + f.flowM3h, 0);
+    expect(h.totalFlowM3h).toBeCloseTo(branches, 6);
+    expect(h.totalFlowM3h).toBeLessThan(0.01);
+  });
+
+  it('Vorlauf hinter dem Mischer = Sollwert, auch ohne Durchfluss', () => {
+    const { nodes, edges } = closedNet();
+    const h = solveHydraulics(nodes, edges, temps(nodes), { supplyTemp: 70 });
+    expect(h.mixers![0].supplyTemp).toBe(35);
+    expect(h.radiatorFlows.find(f => f.nodeId === 'f1')!.supplyTemp).toBe(35);
+  });
+
+  it('Auslegung der Kreise hinter dem Mischer mit dessen Sollwert', () => {
+    const { nodes, edges } = closedNet();
+    const r = designValvePresets(nodes, edges, params({ kvsMinSpreadFloor: 5 }));
+    const f2 = r.results.find(x => x.nodeId === 'f2')!;
+    // endlicher, plausibler Auslegungsvolumenstrom (nicht die Suchgrenze)
+    expect(f2.designFlowM3h).toBeGreaterThan(0.01);
+    expect(f2.designFlowM3h).toBeLessThan(1);
+  });
+});

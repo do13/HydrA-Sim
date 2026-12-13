@@ -6,6 +6,8 @@ import { paToMbar, formatPressure } from '../utils/units';
 import { radiatorValveKv } from '../engine/hydraulics';
 import { groupRooms, roomDataOf, roomEquilibriumTemp } from '../engine/rooms';
 import { getFitting, fittingKv, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
+import { designStateRoomTemps } from '../engine/valveDesign';
+import { formatValveSetting, getValveInsert } from '../utils/valveInserts';
 
 interface Props {
   hydraulicResult: HydraulicResult;
@@ -34,6 +36,8 @@ export const HydraulicsReport = memo(function HydraulicsReport({
   // Nur Heizflächen (Mischer-Primärzweige und Überströmventile stehen nicht in der Tabelle)
   const radiatorFlows = hydraulicResult.radiatorFlows.filter(r => nodes.find(n => n.id === r.nodeId)?.type === 'radiator');
   const mixers = hydraulicResult.mixers ?? [];
+  // Raumtemperaturen des statischen Abgleichs (Auslegungszustand)
+  const balanceTemps = designStateRoomTemps(nodes, globalParams);
   const supplyTemp =
     hydraulicResult.supplyTempUsed
     ?? (nodes.find(n => n.type === 'buffer')?.data as BufferData | undefined)?.bufferInitTemp
@@ -127,7 +131,8 @@ export const HydraulicsReport = memo(function HydraulicsReport({
               const room = roomIndex.roomOf.get(r.nodeId);
               const multiRoom = room && room.memberIds.length > 1 ? room : undefined;
               // Wirksamer kV-Wert bei der Raumtemperatur dieses Abgleichs
-              const valveKv = radiatorValveKv(d, d.roomStartTemp);
+              const tRoom = balanceTemps.get(r.nodeId) ?? d.roomStartTemp;
+              const valveKv = radiatorValveKv(d, tRoom);
               return (
                 <tr key={r.nodeId} className="border-t border-gray-100 hover:bg-gray-50">
                   <td className="px-3 py-1 font-medium text-gray-700">
@@ -140,7 +145,7 @@ export const HydraulicsReport = memo(function HydraulicsReport({
                     )}
                   </td>
                   <td className="px-3 py-1 text-gray-500">
-                    {d.valveType ? `${d.valveType} / ${d.valvePreset ?? '–'}` : '— (Altdaten)'}
+                    {d.valveType ? `${d.valveType} / ${getValveInsert(d.valveType) ? formatValveSetting(getValveInsert(d.valveType)!, d.valvePreset, d.valveFlowSettingLpm) : (d.valvePreset ?? '–')}` : '— (Altdaten)'}
                     {getFitting(d.lockshield?.type) && (
                       <span className="block text-[10px] text-gray-400">
                         RL {getFitting(d.lockshield?.type)!.name} / {formatFittingSetting(d.lockshield?.setting ?? fittingMaxSetting(getFitting(d.lockshield?.type)!))}
@@ -151,7 +156,7 @@ export const HydraulicsReport = memo(function HydraulicsReport({
                   <td className="px-3 py-1 text-right tabular-nums">{r.flowM3h.toFixed(3)}</td>
                   {hasMixers && <td className="px-3 py-1 text-right tabular-nums text-gray-500">{supplyHere.toFixed(1)}</td>}
                   <td className="px-3 py-1 text-right tabular-nums text-gray-500">
-                    {isFloorHeating(d) ? `FBH ${d.floorArea ?? 15} m²` : d.nominalPower}
+                    {isFloorHeating(d) ? `FBH ${d.floorArea ?? 15} m²` : Math.round(d.nominalPower)}
                     {!isFloorHeating(d) && d.returnFloor && ` + FBH ${d.returnFloor.floorArea ?? 0} m²`}
                     {r.rtbPos != null && <span className="text-gray-400" title="Stellung Rücklauftemperaturbegrenzer"> RTB {Math.round(r.rtbPos * 100)} %</span>}
                     {r.surfaceTemp != null && (
@@ -169,7 +174,7 @@ export const HydraulicsReport = memo(function HydraulicsReport({
                     )}
                   </td>
                   <td className="px-3 py-1 text-right tabular-nums">{r.returnTemp != null ? r.returnTemp.toFixed(1) : '—'}</td>
-                  <td className="px-3 py-1 text-right tabular-nums text-gray-500">{d.roomStartTemp.toFixed(1)}</td>
+                  <td className="px-3 py-1 text-right tabular-nums text-gray-500">{tRoom.toFixed(1)}</td>
                   <td className={`px-3 py-1 text-right tabular-nums ${tEq != null && tEq < d.targetTemp - 0.5 ? 'text-blue-600' : tEq != null && tEq > d.targetTemp + 0.5 ? 'text-red-500' : 'text-green-600'}`}>
                     {tEq != null ? tEq.toFixed(1) : '—'}
                   </td>
@@ -188,7 +193,7 @@ export const HydraulicsReport = memo(function HydraulicsReport({
               <td className="px-3 py-1.5 text-right tabular-nums">{totalFlowM3h.toFixed(3)}</td>
               {hasMixers && <td className="px-3 py-1.5" />}
               <td className="px-3 py-1.5 text-right tabular-nums" title="Normleistung der Heizkörper; Fußbodenflächen haben keine Normleistung und werden als Fläche angegeben">
-                {totalNominalW}
+                {Math.round(totalNominalW)}
                 {totalFloorAreaM2 > 0 && <span className="font-normal text-gray-500"> + {Math.round(totalFloorAreaM2 * 10) / 10} m² FBH</span>}
               </td>
               <td className="px-3 py-1.5 text-right tabular-nums">{Math.round(totalCalcW)}</td>

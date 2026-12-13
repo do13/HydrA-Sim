@@ -41,7 +41,7 @@ import {
 } from '../engine/floorHeating';
 import {
   DEFAULT_DESIGN_DEVIATION_K, VALVE_INSERTS, getValveInsert,
-  valveKvsAt, valvePresets, valveRegulatedFlowM3h, valveRequiredUpstreamPressurePa,
+  clampPreset, valveKvsAt, valvePresets, valveRegulatedFlowM3h, valveRequiredUpstreamPressurePa,
 } from '../utils/valveInserts';
 import {
   RADIATOR_MAKER_OPTIONS, DEFAULT_CATALOG_SELECTION, catalogRating, makerTypes, makerHeights,
@@ -786,7 +786,7 @@ function FloorFieldsEditor({ fd, onChange, simRad, opPoint }: {
           value={fd.pipeSpacingCm ?? FLOOR_DEFAULTS.pipeSpacingCm}
           onChange={e => onChange({ pipeSpacingCm: Number(e.target.value) })}
         >
-          {[5, 10, 15, 20, 25, 30].map(v => <option key={v} value={v}>VA {v} cm</option>)}
+          {[5, 7.5, 10, 12.5, 15, 20, 25, 30].map(v => <option key={v} value={v}>VA {String(v).replace(".", ",")} cm</option>)}
         </select>
       </Field>
       <Field label="Bodenbelag R_λB">
@@ -1191,9 +1191,9 @@ function RadiatorPanel({
             value={data.valveType ?? ''}
             onChange={e => {
               const id = e.target.value;
-              if (!id) { onUpdate({ valveType: undefined, valvePreset: undefined }); return; }
+              if (!id) { onUpdate({ valveType: undefined, valvePreset: undefined, valveFlowSettingLpm: undefined }); return; }
               const ins = getValveInsert(id);
-              onUpdate({ valveType: id, valvePreset: data.valvePreset ?? ins?.presetCount ?? 1 });
+              onUpdate({ valveType: id, valvePreset: ins ? clampPreset(ins, data.valvePreset ?? ins.presetCount) : 1, valveFlowSettingLpm: undefined });
             }}
           >
             <option value="">— Altdaten (konstanter kV) —</option>
@@ -1202,6 +1202,22 @@ function RadiatorPanel({
         </Field>
         {insert ? (
           <>
+            {insert.stepless ? (
+              <>
+                <Field label="Stellung (stufenlos)">
+                  <NumInput value={preset} onChange={v => onUpdate({ valvePreset: v, valveFlowSettingLpm: undefined })}
+                    min={1} max={insert.presetCount} step={0.01} unit={`von ${insert.presetCount}`} />
+                </Field>
+                <div className="text-xs text-gray-700">
+                  Durchflussmesser einstellen auf:{' '}
+                  <span className="font-medium">
+                    {data.valveFlowSettingLpm !== undefined
+                      ? `${data.valveFlowSettingLpm.toFixed(2).replace('.', ',')} l/min`
+                      : '— (Auslegung starten)'}
+                  </span>
+                </div>
+              </>
+            ) : (
             <Field label="Voreinstellung">
               <select
                 className="nodrag w-full border border-gray-300 rounded px-2 py-1 text-sm bg-white"
@@ -1219,6 +1235,7 @@ function RadiatorPanel({
                 })}
               </select>
             </Field>
+            )}
             <div className="text-xs text-gray-600 space-y-0.5">
               <div>
                 kV: {insert.curves.map(c => `${c.deviationK} K: ${valveKvsAt(insert, preset, c.deviationK).toFixed(2)}`).join(' · ')}

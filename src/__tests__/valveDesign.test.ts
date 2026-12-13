@@ -184,3 +184,70 @@ describe('Auslegung und Simulation im Zusammenspiel', () => {
     expect(Math.abs(deviations[0] - deviations[1])).toBeLessThan(1);
   });
 });
+
+describe('Auslegung im Auslegungszustand des Netzes', () => {
+  /**
+   * Räume, die auf Soll starten, haben geschlossene Ventile. Die Auslegung
+   * muss trotzdem mit den Leitungsverlusten bei Auslegungsdurchfluss rechnen –
+   * sie darf nicht davon abhängen, ob der Raum auf oder unter Soll startet.
+   */
+  it('gleiche Voreinstellung für Start auf Soll und Start auf Soll − Regelabweichung', () => {
+    const outside = -5, target = 20, dev = 2;
+    const loss = 50;
+    // gleiche Heizlast (Auslegung rechnet sie bei der Starttemperatur)
+    const lossBelow = loss * (target - outside) / (target - dev - outside);
+    const longLine = (net: ReturnType<typeof twoRadiatorNetwork>) => ({
+      ...net,
+      edges: net.edges.map(e => e.id === 'e3' ? { ...e, data: { innerDiameter: 10, length: 25 } } as PipeEdgeData : e),
+    });
+    const atSetpoint = longLine(twoRadiatorNetwork([
+      { roomStartTemp: target, roomHeatLoss: loss, nominalPower: 1800 }, { roomStartTemp: target, roomHeatLoss: loss, nominalPower: 1800 },
+    ]));
+    const below = longLine(twoRadiatorNetwork([
+      { roomStartTemp: target - dev, roomHeatLoss: lossBelow, nominalPower: 1800 }, { roomStartTemp: target - dev, roomHeatLoss: lossBelow, nominalPower: 1800 },
+    ]));
+    const a = designValvePresets(atSetpoint.nodes, atSetpoint.edges, atSetpoint.globalParams);
+    const b = designValvePresets(below.nodes, below.edges, below.globalParams);
+    expect(a.error).toBeUndefined();
+    expect(a.results.map(r => r.valvePreset)).toEqual(b.results.map(r => r.valvePreset));
+    // der Heizkörper an der langen, dünnen Leitung braucht eine größere Stufe
+    const far = a.results.find(r => r.nodeId === 'rad0')!, near = a.results.find(r => r.nodeId === 'rad1')!;
+    expect(far.valvePreset).toBeGreaterThan(near.valvePreset);
+  });
+});
+
+describe('Auslegungsspreizung', () => {
+  it('legt den Volumenstrom auf Last / (ρ·c·σ) aus statt nur auf den Wärmebedarf', () => {
+    const net = twoRadiatorNetwork([{ nominalPower: 3000 }, { nominalPower: 3000 }]);
+    const plain = designValvePresets(net.nodes, net.edges, net.globalParams);
+    const sigma = designValvePresets(net.nodes, net.edges, { ...net.globalParams, designSpreadK: 4 });
+    for (const r of sigma.results) {
+      expect(r.designFlowM3h).toBeCloseTo(r.designHeatW! / (975 * 4180 * 4) * 3600, 6);
+      const p = plain.results.find(x => x.nodeId === r.nodeId)!;
+      expect(r.designFlowM3h).toBeGreaterThan(p.designFlowM3h);
+      expect(r.valvePreset).toBeGreaterThanOrEqual(p.valvePreset);
+    }
+  });
+});
+
+describe('Statischer Abgleich im Auslegungszustand', () => {
+  it('zeigt auch bei Räumen auf Soll Volumenstrom und Leistung (Ventile offen)', async () => {
+    const { solveStaticBalance } = await import('../engine/balanceReport');
+    const valve = { valveType: 'OventropAV9', valvePreset: 5, roomStartTemp: 20 };
+    const net = twoRadiatorNetwork([valve, valve]);
+    const h = solveStaticBalance(net.nodes, net.edges, net.globalParams);
+    for (const r of h.radiatorFlows) expect(r.flowM3h).toBeGreaterThan(0.005);
+  });
+});
+
+describe('Auslegungsspreizung bei offenen Ventilen', () => {
+  it('ein dauerhaft offenes Ventil wird auf den Wärmebedarf ausgelegt, nicht auf die Spreizung', () => {
+    const net = twoRadiatorNetwork([{ nominalPower: 3000, valveControl: 'open' }, { nominalPower: 3000 }]);
+    const plain = designValvePresets(net.nodes, net.edges, net.globalParams);
+    const sigma = designValvePresets(net.nodes, net.edges, { ...net.globalParams, designSpreadK: 4 });
+    const open = (r: typeof sigma) => r.results.find(x => x.nodeId === 'rad0')!;
+    expect(open(sigma).designFlowM3h).toBeCloseTo(open(plain).designFlowM3h, 9);
+    const ctrl = sigma.results.find(x => x.nodeId === 'rad1')!;
+    expect(ctrl.designFlowM3h).toBeCloseTo(ctrl.designHeatW! / (975 * 4180 * 4) * 3600, 6);
+  });
+});

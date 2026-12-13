@@ -33,7 +33,7 @@ import { SimTimelineContext } from './context/SimTimelineContext';
 import { TopologyContext } from './context/TopologyContext';import { solveHydraulics, type HydraulicResult } from './engine/hydraulics';
 import { discoverTopology } from './engine/topology';
 import { runSimulation, type SimulationResult, type EnergyBalance } from './engine/simulation';
-import { designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
+import { designStateRoomTemps, designValvePresets, resolveSupplyTemp } from './engine/valveDesign';
 import { PrintReport } from './components/PrintReport';
 import { updateEmitterInRoom } from './engine/rooms';
 import type { RadiatorFlow, MixerResult } from './engine/hydraulics';
@@ -162,10 +162,8 @@ function FlowApp() {
   }, [applyNetwork]);
 
   const handleSolveHydraulics = useCallback(() => {
-    const radiatorTemps = new Map(
-      nodes.filter(n => n.type === 'radiator')
-        .map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
-    );
+    // Auslegungszustand: Räume bei Soll − Regelabweichung (Ventile offen)
+    const radiatorTemps = designStateRoomTemps(nodes, globalParams);
     const genNode       = nodes.find(n => n.type === 'heat-generator');
     const supplyTemp = resolveSupplyTemp(nodes, globalParams);
     // Pass flow only for flow-based pump modes; pressure modes compute Q inside the solver
@@ -332,8 +330,9 @@ function FlowApp() {
       const lockshield = r.lockshieldSetting !== undefined && d.lockshield
         ? { ...d.lockshield, setting: r.lockshieldSetting }
         : d.lockshield;
-      if (d.valveType === r.valveType && d.valvePreset === r.valvePreset && lockshield === d.lockshield) return n;
-      return { ...n, data: { ...n.data, valveType: r.valveType, valvePreset: r.valvePreset, lockshield } } as typeof n;
+      if (d.valveType === r.valveType && d.valvePreset === r.valvePreset && lockshield === d.lockshield
+        && d.valveFlowSettingLpm === r.flowSettingLpm) return n;
+      return { ...n, data: { ...n.data, valveType: r.valveType, valvePreset: r.valvePreset, valveFlowSettingLpm: r.flowSettingLpm, lockshield } } as typeof n;
     }));
     if (balancing.length > 0) {
       const balById = new Map(balancing.map(b => [b.edgeId, b]));

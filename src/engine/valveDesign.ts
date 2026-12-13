@@ -51,6 +51,8 @@ export interface ValveDesignResult {
   designFlowM3h: number;
   /** Volumenstrom-Begrenzung durch einen Differenzdruckregler [m³/h] (falls vorhanden). */
   regulatedFlowM3h?: number;
+  /** Stufenloser Einsatz: am Durchflussmesser einzustellender Volumenstrom [l/min]. */
+  flowSettingLpm?: number;
   /**
    * Eingestellte Rücklaufverschraubung [Umdrehungen] – nur, wenn sie den
    * Abgleich übernimmt (Thermostatventil ohne Voreinstellung).
@@ -79,6 +81,24 @@ export function resolveSupplyTemp(nodes: HydraNode[], globalParams: GlobalParams
   if (buffer) return (buffer.data as BufferData).bufferInitTemp;
   return (source?.data as SourceData)?.supplyTemp ?? globalParams.designSupplyTemp ?? 70;
 }
+
+/**
+ * Raumtemperaturen im **Auslegungszustand** des Netzes: höchstens
+ * Soll − Auslegungs-Regelabweichung. Die Thermostatventile sind damit auf
+ * (mindestens) Auslegungsdurchfluss geöffnet, Stellantriebe (auf/zu) voll
+ * offen. Grundlage für Auslegung und statischen Abgleich – mit den
+ * Starttemperaturen wären bei Räumen auf Soll alle Ventile zu (0 l/h, 0 W).
+ */
+export function designStateRoomTemps(nodes: HydraNode[], globalParams: GlobalParams): Map<string, number> {
+  const dev = globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K;
+  return new Map(nodes.filter(n => n.type === 'radiator').map(n => {
+    const d = n.data as RadiatorData;
+    return [n.id, Math.min(d.roomStartTemp, d.targetTemp - dev)];
+  }));
+}
+
+/** Volumetrische Wärmekapazität des Wassers [J/(m³·K)] – wie in `thermodynamics`. */
+const WATER_RHO_CP = 975 * 4180;
 
 /**
  * Volumenstrom [m³/h], der eine Ziel-Wärmeleistung liefert (Bisektion).
@@ -172,10 +192,13 @@ export function designValvePresets(
   if (radiatorNodes.length === 0) return { results: [], balancing: [], converged: true };
 
   const supplyTemp = resolveSupplyTemp(nodes, globalParams);
-  const radiatorTemps = new Map(
-    radiatorNodes.map(n => [n.id, (n.data as RadiatorData).roomStartTemp])
-  );
   const { kvsMaxDpRadiator, kvsMaxFlowRadiator } = globalParams;
+  // Das Netz wird im Auslegungszustand gerechnet: Räume höchstens bei
+  // Soll − Regelabweichung, die Ventile also auf (mindestens) Auslegungs-
+  // durchfluss geöffnet; Stellantriebe (auf/zu) sind dort voll offen. Mit den
+  // Starttemperaturen wären die Ventile bei Räumen auf Soll geschlossen –
+  // jeder Heizkörper sähe dann den vollen Pumpendruck ohne Leitungsverluste.
+  const radiatorTemps = designStateRoomTemps(radiatorNodes, globalParams);
   const designDeviationK = globalParams.kvsDesignDeviationK ?? DEFAULT_DESIGN_DEVIATION_K;
 
   /** Auslegung für einen einzelnen Heizkörper bei gegebenem verfügbaren Δp. */
@@ -194,7 +217,16 @@ export function designValvePresets(
     const switched = valveControlOf(d) !== 'thermostat';
     const deviationK = switched ? insert.fullOpenDeviationK : designDeviationK;
     const roomAtDesign = roomAtDesignOf(d);
-    const flow_req = flowForHeat(Q_req, T_VL, roomAtDesign, d);
+    // Volumenstrom für den Wärmebedarf; mit Auslegungsspreizung mindestens
+    // Q / (ρ·c·σ) – nur bei geregelten Ventilen (Thermostatkopf, Stellantrieb),
+    // die einen Überschuss selbst abregeln. Ein dauerhaft offenes Ventil muss
+    // über die Voreinstellung genau den Wärmebedarf freigeben, sonst überheizt
+    // der Raum.
+    const sigma = valveControlOf(d) === 'open' ? undefined : globalParams.designSpreadK;
+    const flow_req = Math.max(
+      flowForHeat(Q_req, T_VL, roomAtDesign, d),
+      sigma && sigma > 0 ? (Q_req / (WATER_RHO_CP * sigma)) * 3600 : 0,
+    );
 
     // Rücklaufverschraubung übernimmt den Abgleich, wenn das Thermostatventil
     // keine Voreinstellung hat: dann wird sie selbst ausgelegt und ist hier
@@ -249,6 +281,10 @@ export function designValvePresets(
       presetKv: valveKvsAt(insert, valvePreset, deviationK),
       designFlowM3h: flow_req,
       regulatedFlowM3h: valveRegulatedFlowM3h(insert, valvePreset, deviationK),
+      // Durchflussmesser: Auslegungsvolumenstrom, begrenzt wie der kV-Wert
+      flowSettingLpm: insert.stepless
+        ? Math.round(Math.min(flow_req, flow_minSpread, kvsMaxFlowRadiator) * 1000 / 60 * 100) / 100
+        : undefined,
     };
   };
 
@@ -299,8 +335,15 @@ export function designValvePresets(
     const hydraulics = solveHydraulics(applyPresets(presets), applyBalancing(), radiatorTemps, { supplyTemp });
     if (hydraulics.error) return { results: [], balancing: [], error: hydraulics.error, converged: false };
 
-    // Hinter einem Mischer gilt dessen Vorlauftemperatur
-    const supplyOf = (id: string) => hydraulics.radiatorFlows.find(r => r.nodeId === id)?.supplyTemp ?? supplyTemp;
+    // Hinter einem Mischer gilt dessen Soll-Vorlauftemperatur (höchstens der
+    // Primärvorlauf): der Mischer regelt darauf. Der statische Wert taugt hier
+    // nicht – sind die Kreise beim Auslegen gerade zu, fehlt ihm der Durchfluss.
+    const mixerSupply = new Map((hydraulics.mixers ?? []).map(m => [m.nodeId, Math.min(m.targetTemp, m.primarySupplyTemp)]));
+    const supplyOf = (id: string) => {
+      const rf = hydraulics.radiatorFlows.find(r => r.nodeId === id);
+      const mix = rf?.circuitId ? mixerSupply.get(rf.circuitId) : undefined;
+      return mix ?? rf?.supplyTemp ?? supplyTemp;
+    };
     // Wärmebedarf je Heizfläche: Raumheizlast × Anteil. Mehrere Heizflächen
     // eines Raums teilen sich die Last nach ihrer Leistung bei Mindestspreizung.
     const heatReq = emitterHeatRequirements(nodes, globalParams, supplyOf, roomIndex);

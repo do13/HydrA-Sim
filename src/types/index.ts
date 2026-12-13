@@ -81,8 +81,14 @@ export type RadiatorData = Record<string, unknown> & {
   kVs: number;
   /** Ventileinsatz-Typ, z. B. 'OventropAV9' (siehe `VALVE_INSERTS`). */
   valveType?: string;
-  /** Voreinstellung des Ventileinsatzes (1..presetCount). */
+  /** Voreinstellung des Ventileinsatzes (1..presetCount; stufenlose Einsätze auch Zwischenwerte). */
   valvePreset?: number;
+  /**
+   * Stufenloser Einsatz (Verteiler mit Durchflussmesser): ausgelegter, am
+   * Durchflussmesser einzustellender Volumenstrom [l/min]. Nur Anzeige – die
+   * Hydraulik rechnet mit der Stellung `valvePreset`.
+   */
+  valveFlowSettingLpm?: number;
   exponent?: number; // EN 442 exponent, default 1.3
   /**
    * Auswahl aus einer Herstellertabelle (`utils/radiatorCatalog.ts`). Ist sie
@@ -434,6 +440,14 @@ export interface GlobalParams {
   kvsMinSpread: number; // K
   /** Mindestspreizung für Fußbodenheizkreise bei der Auslegung [K] (Standard 5 K). */
   kvsMinSpreadFloor?: number;
+  /**
+   * Auslegungsspreizung [K] (optional): Jede geregelte Heizfläche
+   * (Thermostatkopf, Stellantrieb) wird mindestens auf den Volumenstrom
+   * Wärmebedarf / (ρ·c·σ) ausgelegt – üblich bei Wärmepumpen (z. B. 4 … 5 K).
+   * Dauerhaft offene Ventile und ohne Angabe: Volumenstrom, der den
+   * Wärmebedarf liefert (Spreizung ergibt sich aus der Heizfläche).
+   */
+  designSpreadK?: number;
   /**
    * Regelabweichung (T_Soll − T_Raum), für die die Ventilvoreinstellung
    * ausgelegt wird [K]. Entspricht der bleibenden Regelabweichung im

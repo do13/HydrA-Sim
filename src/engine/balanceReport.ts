@@ -11,11 +11,11 @@ import type {
   HydraNode, PipeEdgeData, GlobalParams, RadiatorData, PumpData, HeatGeneratorData, MixerData, PipeData,
 } from '../types';
 import { solveHydraulics, type HydraulicResult } from './hydraulics';
-import { resolveSupplyTemp, emitterHeatRequirements } from './valveDesign';
+import { resolveSupplyTemp, emitterHeatRequirements, designStateRoomTemps } from './valveDesign';
 import { groupRooms, syncRoomFields, roomEquilibriumTemp } from './rooms';
 import { designHeatLoadW } from './thermodynamics';
 import { isFloorHeating, floorPartOf } from './floorHeating';
-import { getValveInsert } from '../utils/valveInserts';
+import { formatValveSetting, getValveInsert } from '../utils/valveInserts';
 import { getFitting, fittingKv, fittingMaxSetting, formatFittingSetting } from '../utils/fittings';
 import { getRadiatorMaker } from '../utils/radiatorCatalog';
 
@@ -144,7 +144,7 @@ function emitterText(d: RadiatorData): string {
 function valveText(d: RadiatorData): string {
   const ins = getValveInsert(d.valveType);
   if (!ins) return d.valveType ? `${d.valveType} / ${d.valvePreset ?? '–'}` : `kVs ${d.kVs}`;
-  return ins.presetCount > 1 ? `${ins.name} / ${d.valvePreset ?? ins.presetCount}` : `${ins.name} (ohne Voreinst.)`;
+  return ins.presetCount > 1 ? `${ins.name} / ${formatValveSetting(ins, d.valvePreset, d.valveFlowSettingLpm)}` : `${ins.name} (ohne Voreinst.)`;
 }
 
 function lockshieldText(d: RadiatorData): string | undefined {
@@ -154,9 +154,7 @@ function lockshieldText(d: RadiatorData): string | undefined {
 
 /** Statischer Abgleich wie „⚖ Abgleich" in der Oberfläche. */
 export function solveStaticBalance(nodes: HydraNode[], edges: PipeEdgeData[], globalParams: GlobalParams): HydraulicResult {
-  const radiatorTemps = new Map(
-    nodes.filter(n => n.type === 'radiator').map(n => [n.id, (n.data as RadiatorData).roomStartTemp]),
-  );
+  const radiatorTemps = designStateRoomTemps(nodes, globalParams);
   const genNode = nodes.find(n => n.type === 'heat-generator');
   const supplyTemp = resolveSupplyTemp(nodes, globalParams);
   const genPumpMode = (genNode?.data as HeatGeneratorData | undefined)?.pumpMode;

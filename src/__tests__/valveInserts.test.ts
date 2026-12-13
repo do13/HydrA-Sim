@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   DEFAULT_VALVE_INSERT_ID, VALVE_INSERTS, getValveInsert,
   designValvePreset, valveFullOpenKvs, valveKvsAt, valveKvsRange,
-  valvePresets, valveRelativeOpening,
+  valvePresets, valveRelativeOpening, formatValveSetting,
 } from '../utils/valveInserts';
 import { createDefaultNode, type HydraNode, type PipeEdgeData, type RadiatorData, type GlobalParams } from '../types';
 import { solveHydraulics, radiatorValveKv, radiatorValveOpening, radiatorEquilibriumTemp } from '../engine/hydraulics';
@@ -314,5 +314,38 @@ describe('Simulation mit Ventileinsatz', () => {
     expect(first.heatW).toBeLessThan(0.01);
     const last = result[result.length - 1].radiators[0];
     expect(last.roomTemp).toBeLessThan(24);
+  });
+});
+
+describe('Stufenloser Verteiler mit Durchflussmesser', () => {
+  const top = getValveInsert('VerteilerFlowmeter')!;
+  it('interpoliert den kV-Wert zwischen den Stützstellen', () => {
+    const a = valveKvsAt(top, 4, 4), b = valveKvsAt(top, 5, 4);
+    expect(valveKvsAt(top, 4.5, 4)).toBeCloseTo((a + b) / 2, 9);
+    expect(valveFullOpenKvs(top, 4.5)).toBeCloseTo((a + b) / 2, 9);
+  });
+  it('gestufte Einsätze runden weiterhin auf ganze Stufen', () => {
+    const av9 = getValveInsert('OventropAV9')!;
+    expect(valveKvsAt(av9, 4.4, 2)).toBe(valveKvsAt(av9, 4, 2));
+  });
+  it('legt eine Zwischenstellung aus, die den kV-Wert knapp erreicht', () => {
+    const req = (valveKvsAt(top, 6, 4) + valveKvsAt(top, 7, 4)) / 2;
+    const p = designValvePreset(top, req, 4);
+    expect(p).toBeGreaterThan(6);
+    expect(p).toBeLessThan(7);
+    expect(valveKvsAt(top, p, 4)).toBeGreaterThanOrEqual(req);
+    expect(valveKvsAt(top, p - 0.01, 4)).toBeLessThan(req);
+  });
+  it('zeigt den einzustellenden Durchfluss an', () => {
+    expect(formatValveSetting(top, 5.3, 1.234)).toBe('1,23 l/min');
+    expect(formatValveSetting(top, 5.3)).toBe('Stellung 5,30');
+    expect(formatValveSetting(getValveInsert('OventropAV9')!, 4)).toBe('4');
+  });
+});
+
+describe('Weinmann & Schanz ACT2 (Datenblatt 90 840 50)', () => {
+  it('voll offen = Flowmeter Kv 1,2 in Reihe mit Rücklaufventil Kv 3', () => {
+    const top = getValveInsert('VerteilerFlowmeter')!;
+    expect(valveFullOpenKvs(top, top.presetCount)).toBeCloseTo(1 / Math.sqrt(1 / 1.2 ** 2 + 1 / 3 ** 2), 2);
   });
 });

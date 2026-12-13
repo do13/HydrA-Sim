@@ -28,6 +28,13 @@ export interface ValveInsert {
   description?: string;
   /** Anzahl der Voreinstellstufen (1..presetCount). */
   presetCount: number;
+  /**
+   * Stufenlos einstellbar (z. B. Verteiler mit Durchflussmesser): Die
+   * Voreinstellung darf jeden Wert zwischen 1 und `presetCount` annehmen, die
+   * kV-Werte werden zwischen den Stützstellen linear interpoliert. Eingestellt
+   * wird in der Praxis der Durchfluss, nicht die Stellung.
+   */
+  stepless?: boolean;
   /** Gemessene kV-Reihen (siehe {@link ValveInsertCurve}). */
   curves: ValveInsertCurve[];
   /** Ab dieser Regelabweichung gilt das Ventil als vollständig geöffnet [K]. */
@@ -209,6 +216,35 @@ const MANIFOLD_GENERIC: ValveInsert = {
   fullOpenKvs: [...MANIFOLD_FULL_OPEN],
 };
 
+/**
+ * Heizkreisverteiler mit Durchflussmesser im Vorlauf („Flowmeter“), z. B.
+ * Weinmann & Schanz Typ ACT2 (Edelstahl, DN 25; Datenblatt 90 840 50):
+ *
+ * - Durchflussmesser: Kv 1,2, Einstellskala 0 … 5 l/min, stufenlos
+ * - Rücklauf: thermostatisches Absperrventil (für Stellantrieb), Kv 3
+ * - in Reihe: 1/√(1/1,2² + 1/3²) ≈ 1,11 m³/h – deckt sich mit „Kvs = 1,1“
+ *   (Druckverlust bei maximaler Öffnung) im Montageblatt
+ * - max. 60 °C, 6 bar
+ *
+ * Die Stützstellen 1 … 10 dienen nur der stufenlosen Interpolation zwischen
+ * fast geschlossen und voll offen. Maßgebend für die Einstellung ist der
+ * ausgelegte Durchfluss in l/min, nicht die Stellung.
+ */
+const MANIFOLD_FLOWMETER_FULL_OPEN = [0.03, 0.06, 0.10, 0.15, 0.22, 0.31, 0.43, 0.60, 0.84, 1.11];
+const MANIFOLD_FLOWMETER: ValveInsert = {
+  id: 'VerteilerFlowmeter',
+  name: 'Verteiler mit Flowmeter (stufenlos)',
+  description: 'Heizkreisverteiler mit Durchflussmesser 0 … 5 l/min, stufenlos (z. B. Weinmann & Schanz ACT2): Flowmeter Kv 1,2 + Rücklaufventil Kv 3 → voll offen 1,11 m³/h',
+  presetCount: 10,
+  stepless: true,
+  curves: [
+    { deviationK: 1, kvs: MANIFOLD_FLOWMETER_FULL_OPEN.map(k => Math.round(k * 0.5 * 1000) / 1000) },
+    { deviationK: 2, kvs: MANIFOLD_FLOWMETER_FULL_OPEN.map(k => Math.round(k * 0.8 * 1000) / 1000) },
+  ],
+  fullOpenDeviationK: 4,
+  fullOpenKvs: [...MANIFOLD_FLOWMETER_FULL_OPEN],
+};
+
 /** Standard-Ventil für Fußbodenheizkreise (Heizkreisverteiler). */
 export const DEFAULT_FLOOR_VALVE_INSERT_ID = MANIFOLD_GENERIC.id;
 
@@ -306,7 +342,7 @@ const HEIMEIER_STANDARD: ValveInsert = {
 export const VALVE_INSERTS: ValveInsert[] = [
   AV9, DANFOSS_RA_N, OVENTROP_A, DANFOSS_RA_DV,
   HEIMEIER_V_EXACT_II, HEIMEIER_V_EXAKT, HEIMEIER_F_EXAKT, HEIMEIER_STANDARD,
-  MANIFOLD_GENERIC,
+  MANIFOLD_GENERIC, MANIFOLD_FLOWMETER,
 ];
 
 /** Standard-Ventileinsatz für neue Auslegungen. */
@@ -390,8 +426,7 @@ const fullOpenCache = new Map<string, number[]>();
  */
 export function valveFullOpenKvs(insert: ValveInsert, preset: number): number {
   const table = fullOpenTable(insert);
-  const idx = clampPresetIndex(insert, preset);
-  return seriesKv(table[idx], insert.upstreamKvs);
+  return seriesKv(atPreset(insert, preset, idx => table[idx]), insert.upstreamKvs);
 }
 
 function fullOpenTable(insert: ValveInsert): number[] {
@@ -423,9 +458,23 @@ export function valvePresets(insert: ValveInsert): number[] {
   return Array.from({ length: insert.presetCount }, (_, i) => i + 1);
 }
 
-function clampPresetIndex(insert: ValveInsert, preset: number): number {
-  const p = Math.round(Number.isFinite(preset) ? preset : insert.presetCount);
-  return Math.min(insert.presetCount, Math.max(1, p)) - 1;
+/** Gültige Voreinstellung: 1..presetCount, bei gestuften Einsätzen ganzzahlig. */
+export function clampPreset(insert: ValveInsert, preset: number): number {
+  const raw = Number.isFinite(preset) ? preset : insert.presetCount;
+  return Math.min(insert.presetCount, Math.max(1, insert.stepless ? raw : Math.round(raw)));
+}
+
+/**
+ * Wert einer Tabellengröße bei der Voreinstellung `preset`: bei gestuften
+ * Einsätzen der Tabellenwert der Stufe, bei stufenlosen linear zwischen den
+ * benachbarten Stützstellen interpoliert.
+ */
+function atPreset(insert: ValveInsert, preset: number, valueAt: (idx: number) => number): number {
+  const p = clampPreset(insert, preset);
+  const i0 = Math.floor(p) - 1;
+  const t = p - 1 - i0;
+  if (t <= 1e-12 || i0 + 1 >= insert.presetCount) return valueAt(i0);
+  return valueAt(i0) + t * (valueAt(i0 + 1) - valueAt(i0));
 }
 
 /** kV-Wert aus einem hydraulischen Widerstand [Pa/(m³/s)²]. */
@@ -469,7 +518,10 @@ function upstreamResistance(insert: ValveInsert): number {
  * Regelabweichungen (Raum wärmer als Sollwert) ergeben 0.
  */
 function insertKvAt(insert: ValveInsert, preset: number, deviationK: number): number {
-  const idx = clampPresetIndex(insert, preset);
+  return atPreset(insert, preset, idx => insertKvAtIndex(insert, idx, deviationK));
+}
+
+function insertKvAtIndex(insert: ValveInsert, idx: number, deviationK: number): number {
   const fullOpen = fullOpenTable(insert)[idx];
   if (!(deviationK > 0)) return 0;
   if (deviationK >= insert.fullOpenDeviationK) return fullOpen;
@@ -622,6 +674,15 @@ export function designValvePreset(
 ): number {
   if (!(requiredKv > 0)) return 1;
   const requiredFlow = requiredKv * Math.sqrt(Math.max(0, availablePressurePa) / 1e5);
+  if (insert.stepless) {
+    // stufenlos: kleinste Stellung, die den Volumenstrom erreicht (auf 0,01 aufgerundet)
+    const flowAt = (p: number) => valveDesignFlowM3h(insert, p, deviationK, availablePressurePa);
+    if (flowAt(1) >= requiredFlow) return 1;
+    if (flowAt(insert.presetCount) < requiredFlow) return insert.presetCount;
+    let lo = 1, hi = insert.presetCount;
+    for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (flowAt(m) >= requiredFlow) hi = m; else lo = m; }
+    return Math.min(insert.presetCount, Math.ceil(hi * 100 - 1e-9) / 100);
+  }
   for (const p of valvePresets(insert)) {
     if (valveDesignFlowM3h(insert, p, deviationK, availablePressurePa) >= requiredFlow) return p;
   }
@@ -635,4 +696,16 @@ export function valveKvsRange(insert: ValveInsert, deviationK: number): { min: n
     min: valveKvsAt(insert, presets[0], deviationK),
     max: valveKvsAt(insert, presets[presets.length - 1], deviationK),
   };
+}
+
+/**
+ * Anzeige der Einstellung eines Ventils: Stufe bei gestuften Einsätzen; bei
+ * stufenlosen der einzustellende Durchfluss in l/min, falls bekannt
+ * (`flowSettingLpm` aus der Auslegung), sonst die Stellung.
+ */
+export function formatValveSetting(insert: ValveInsert, preset: number | undefined, flowSettingLpm?: number): string {
+  const p = clampPreset(insert, preset ?? insert.presetCount);
+  if (!insert.stepless) return String(p);
+  if (flowSettingLpm !== undefined && Number.isFinite(flowSettingLpm)) return `${flowSettingLpm.toFixed(2).replace('.', ',')} l/min`;
+  return `Stellung ${p.toFixed(2).replace('.', ',')}`;
 }

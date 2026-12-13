@@ -941,7 +941,9 @@ function nextValveROverrides(
   for (const flow of result.radiatorFlows) {
     const nodeId = flow.nodeId;
     const capM3h = flow.regulatedFlowM3h;
-    if (capM3h === undefined || capM3h <= 0) continue;
+    if (capM3h === undefined || capM3h < 0) continue;
+    // Grenze 0 (geschlossener Mischer): Zweig zu
+    if (capM3h === 0) { next.set(nodeId, CLOSED_R); continue; }
     // Nur wenn der Regler greift (bzw. genau an der Grenze liegt), wird gedrosselt.
     if (flow.flowM3h < capM3h - 1e-9) continue;
     const Q = capM3h / 3600;
@@ -1233,8 +1235,13 @@ function solveCore(
       returnGuess = ideal.returnTemp;
     }
     const demandM3h = valvePos * op.flowM3h;
-    if (demandM3h <= 1e-9) m.leaf.R_valve = CLOSED_R; // Mischer zu: kein Primärstrom
-    else m.leaf.regulatedFlowM3h = demandM3h;
+    if (demandM3h <= 1e-9) {
+      // Mischer zu: kein Primärstrom. Der Gesamtwiderstand oben enthält den
+      // Zweig noch offen – die Grenze 0 lässt die Nachiteration ihn schon beim
+      // Aufbau des Baums schließen (sonst fördert die Pumpe ins Leere).
+      m.leaf.R_valve = CLOSED_R;
+      m.leaf.regulatedFlowM3h = 0;
+    } else m.leaf.regulatedFlowM3h = demandM3h;
     return { m, op, valvePos, returnGuess };
   });
 
@@ -1275,6 +1282,16 @@ function solveCore(
     const T_VL = prim.supplyTemp ?? supplyTemp;
     const fraction = op.flowM3h > 1e-9 ? Math.min(1, prim.flowM3h / op.flowM3h) : 0;
     const solved = mixerFixpoint(m, op, T_VL, () => fraction, returnGuess, s, prim.upstreamPipeCapWh);
+    // Statischer Abgleich ohne Sekundärdurchfluss (alle Kreise zu): der ideal
+    // geregelte Mischer liefert, sobald wieder Wasser fließt, seinen Sollwert
+    // (höchstens den Primärvorlauf). Ohne diese Festlegung stünde hier die
+    // Rücklauftemperatur – Gleichgewichtstemperaturen und Auslegung der Kreise
+    // dahinter würden mit einem Vorlauf gerechnet, den es nie gibt.
+    if (!options?.mixerStates && op.flowM3h <= 1e-6) {
+      const T_set = Math.min(m.data.targetTemp, T_VL);
+      solved.supplyTemp = T_set;
+      for (const rf of solved.state.radiatorFlows) rf.supplyTemp = T_set;
+    }
     // Sekundärergebnis übernehmen
     const sec = solved.state;
     for (const [k, v] of sec.edgeFlows) s.edgeFlows.set(k, v);
