@@ -263,6 +263,22 @@ export function analyzeEdges(nodes: HydraNode[], edges: PipeEdgeData[]): {
     infos.push({ edge, source, target, rail, sourceTerminal, targetTerminal });
   }
 
+  // Direkt angeschlossener Erzeuger (Rücklauf `cold-in` frei): Der Rücklauf
+  // ist implizit und läuft neben dem Vorlauf zurück. Eine Leitung vom
+  // Vorlauf-Ausgang ist dann Vor- *und* Rücklauf (Einlinien-Darstellung) –
+  // als reine Vorlaufleitung fiele ihr Rücklauf aus der Druckverlustrechnung.
+  for (const gen of nodes.filter(n => n.type === 'heat-generator')) {
+    const coldInUsed = infos.some(i =>
+      i.target.id === gen.id && i.targetTerminal?.explicit && i.targetTerminal.terminal.id === 'cold-in');
+    if (coldInUsed) continue;
+    for (const i of infos) {
+      if (i.source.id !== gen.id || i.edge.data?.rail || i.rail !== 'vl') continue;
+      if (i.targetTerminal?.explicit && i.targetTerminal.terminal.rail) continue; // Ziel ist selbst typisiert
+      i.rail = 'both';
+      railByEdge.set(i.edge.id, 'both');
+    }
+  }
+
   return { infos, railByEdge, warnings };
 }
 

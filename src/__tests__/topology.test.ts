@@ -75,6 +75,20 @@ describe('Rollen-Ableitung (rail)', () => {
     expect(rails.get('e2')).toBe('rl');
   });
 
+  it('Erzeuger ohne angeschlossenen Rücklauf: Vorlauf-Leitung bleibt Vor- und Rücklauf', () => {
+    const nodes = [node('heat-generator', 'gen'), node('tee', 't'), node('radiator', 'r')];
+    const edges = [pipe('e1', 'gen', 't', 'hot-out'), pipe('e2', 't', 'r', 'out')];
+    const rails = classifyEdges(nodes, edges);
+    expect(rails.get('e1')).toBe('both');
+    expect(rails.get('e2')).toBe('both');
+  });
+
+  it('manuell gesetzte Rolle hat Vorrang', () => {
+    const nodes = [node('heat-generator', 'gen'), node('tee', 't')];
+    const e1 = { ...pipe('e1', 'gen', 't', 'hot-out'), data: { innerDiameter: 20, length: 3, rail: 'vl' } } as PipeEdgeData;
+    expect(classifyEdges(nodes, [e1]).get('e1')).toBe('vl');
+  });
+
   it('ein einseitig typisierter Anschluss bestimmt die Rolle', () => {
     const nodes = [node('buffer', 'b', { topology: 'parallel' }), node('pump', 'p')];
     const edges = [pipe('e1', 'b', 'p', 'sec-top')];
@@ -273,5 +287,26 @@ describe('Warnungen', () => {
     expect(codes(topo.warnings)).toContain('return-edge-in-supply-path');
     expect(topo.treeEdgeIds.has('e4')).toBe(false);
     expect(topo.treeEdgeIds.has('e3')).toBe(true);
+  });
+});
+
+describe('Direkt angeschlossener Erzeuger – Hydraulik', () => {
+  it('Vorlauf-Anschluss explizit oder nicht: gleicher Druckverlust und Durchfluss', async () => {
+    const { solveHydraulics } = await import('../engine/hydraulics');
+    const nodes = [
+      node('heat-generator', 'gen', { pumpMode: 'constant-pressure', pumpConstantPressure: 10000, pumpApplyCurveLimit: false }),
+      node('tee', 't'),
+      node('radiator', 'r1', { kVs: 0.5 }),
+      node('radiator', 'r2', { kVs: 0.5 }),
+    ];
+    const build = (handle?: string) => [
+      { ...pipe('e1', 'gen', 't', handle), data: { innerDiameter: 16, length: 20 } } as PipeEdgeData,
+      pipe('e2', 't', 'r1', 'out'),
+      pipe('e3', 't', 'r2', 'out'),
+    ];
+    const temps = new Map([['r1', 15], ['r2', 15]]);
+    const flow = (edges: PipeEdgeData[]) =>
+      solveHydraulics(nodes, edges, temps, { supplyTemp: 45 }).radiatorFlows.reduce((s, r) => s + r.flowM3h, 0);
+    expect(flow(build('hot-out'))).toBeCloseTo(flow(build()), 6);
   });
 });
